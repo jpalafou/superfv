@@ -190,7 +190,7 @@ if __name__ == "__main__":
         axs[0, j].set_title(rf"$\mathrm{{rtol}}=10^{{{int(np.log10(tol))}}}$")
         for i, p in enumerate([3, 7]):
             sim = run_fv_simulation(
-                t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=tol, omit_vars=["vx", "vy", "vz"]
+                t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=tol  # , omit_vars=["vx", "vy", "vz"]
             )
             plot_fv_2d_density_map(axs[2 * i, j], sim, **plot_configs)
             del sim
@@ -202,7 +202,7 @@ if __name__ == "__main__":
                 cfl_coeff=sd_cfl_lookup[p],
                 NAD_cfl=cfl_nad,
                 tolerance=tol,
-                limiting_variables=[0, 4],
+                # limiting_variables=[0, 4],
             )
             plot_sd_2d_density_map(axs[2 * i + 1, j], sim, uniform=True, **plot_configs)
             del sim
