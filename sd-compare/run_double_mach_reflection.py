@@ -114,7 +114,7 @@ def run_sd_simulation(t, *, ndofx, p, **solver_config):
 if __name__ == "__main__":
     t = 0.2
     N = 3200
-    cfl_nad = True
+    cfl_nad = False
     sd_cfl_lookup = {3: 0.7, 7: 0.4}  # {3: 0.4, 7: 0.2}
     # p = 3
     # rtol=1e-3
@@ -123,10 +123,7 @@ if __name__ == "__main__":
 
     output_dir = Path("out/dmr")
     output_dir.mkdir(parents=True, exist_ok=True)
-    plot_path = Path(
-        output_dir
-        / f"fallback_compare_{cfl_nad=}_sd_cfl_p=3_{sd_cfl_lookup[3]}_p=7_{sd_cfl_lookup[7]}_volume_fraction.pdf"
-    )
+    plot_path = Path(output_dir / "fallback_volume_fraction.pdf")
 
     history_fig, history_axs = plt.subplots(2, 2, sharex=True, sharey=True, figsize=(8, 4))
     history_axs[0, 0].set_title("FV")
@@ -143,7 +140,7 @@ if __name__ == "__main__":
             color = {1e-5: "tab:blue", 1e-4: "tab:orange", 1e-3: "tab:green"}[tol]
 
             sim = run_fv_simulation(
-                t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=tol, omit_vars=["vx", "vy", "vz"]
+                t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=tol  # , omit_vars=["vx", "vy", "vz"]
             )
             plot_fv_fallback_history(
                 history_axs[i, 0], sim, n_avg=100, label=f"{tol=}", color=color
@@ -156,7 +153,7 @@ if __name__ == "__main__":
                 cfl_coeff=sd_cfl_lookup[p],
                 NAD_cfl=cfl_nad,
                 tolerance=tol,
-                limiting_variables=[0, 4],
+                # limiting_variables=[0, 4],
             )
             plot_sd_fallback_history(
                 history_axs[i, 1],
@@ -226,7 +223,7 @@ if __name__ == "__main__":
         ax.label_outer()
     for ax in axs[2:].flat:
         ax.set_position(ax.get_position().translated(0, -0.02))
-    fig.savefig(output_dir / "density_zoom_compare.png", dpi=600, bbox_inches="tight")
+    fig.savefig(output_dir / "zoom_compare.png", dpi=600, bbox_inches="tight")
     plt.close(fig)
 
     # # run simulations
