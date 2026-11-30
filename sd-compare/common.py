@@ -2,7 +2,6 @@ import shutil
 import warnings
 from dataclasses import replace
 
-import cupy as cp
 import numpy as np
 from spd.sdfb_simulator import SPD_Simulator
 
@@ -14,7 +13,35 @@ from superfv.hydro_driver import (
     update_hydro_workspace,
 )
 from superfv.slope_limiting.mood import mood_loop
+from superfv.tools.device_management import CUPY_AVAILABLE, cp_array_to_numpy_array
 from superfv.tools.step_history import SubstepSummary
+
+if CUPY_AVAILABLE:
+    import cupy as cp
+
+
+def _require_cupy_to_run(path):
+    if not CUPY_AVAILABLE:
+        raise RuntimeError(
+            f"Cannot load output from '{path}'. CuPy is unavailable, so runners are "
+            "read-only and cannot generate or replace outputs."
+        )
+
+
+def _load_fv_output(path):
+    try:
+        sim = HydroSolverOutput(path)
+        if any(getattr(sim, name) is None for name in ("mesh", "step_history", "snapshot_history")):
+            raise ValueError(f"Incomplete superfv output at '{path}'.")
+    except Exception:
+        _require_cupy_to_run(path)
+        if path.exists():
+            print(f"Removing bad superfv output at '{path}'")
+            shutil.rmtree(path)
+        print(f"Running superfv simulation with output path '{path}'")
+        return None
+    print(f"Loaded superfv output from '{path}'")
+    return sim
 
 
 def _get_path(solver, output_folder, t, **solver_config):
@@ -27,7 +54,7 @@ def _get_path(solver, output_folder, t, **solver_config):
 
 def generate_muscl_runner(output_folder, **ic_config):
     """
-    Returns function that runs or reads superfv MUSCL-Hancock simulation for a given:
+    Returns a runner (read-only without CuPy) for superfv MUSCL-Hancock with a given:
         - output_folder
         - **ic_config
     """
@@ -35,15 +62,8 @@ def generate_muscl_runner(output_folder, **ic_config):
     def f(t, **solver_config):
         path = _get_path("muscl_hancock", output_folder, t, **solver_config)
 
-        try:
-            sim = HydroSolverOutput(path)
-        except Exception:
-            if path.exists():
-                print(f"Removing bad superfv output at '{path}'")
-                shutil.rmtree(path)
-            print(f"Running superfv simulation with output path '{path}'")
-        else:
-            print(f"Loaded superfv output from '{path}'")
+        sim = _load_fv_output(path)
+        if sim is not None:
             return sim
 
         sim = HydroSolver(p=1, use_MUSCL=True, **ic_config, **solver_config, output_path=path)
@@ -56,7 +76,7 @@ def generate_muscl_runner(output_folder, **ic_config):
 
 def generate_fv_runner(output_folder, *, time_integrator="ssprk3", **ic_config):
     """
-    Returns function that runs or reads superfv simulation for a given:
+    Returns a runner (read-only without CuPy) for superfv with a given:
         - output_folder
         - **ic_config
     """
@@ -64,15 +84,8 @@ def generate_fv_runner(output_folder, *, time_integrator="ssprk3", **ic_config):
     def f(t, **solver_config):
         path = _get_path("fv", output_folder, t, **solver_config)
 
-        try:
-            sim = HydroSolverOutput(path)
-        except Exception:
-            if path.exists():
-                print(f"Removing bad superfv output at '{path}'")
-                shutil.rmtree(path)
-            print(f"Running superfv simulation with output path '{path}'")
-        else:
-            print(f"Loaded superfv output from '{path}'")
+        sim = _load_fv_output(path)
+        if sim is not None:
             return sim
 
         sim = HydroSolver(use_MUSCL=False, **ic_config, **solver_config, output_path=path)
@@ -85,7 +98,7 @@ def generate_fv_runner(output_folder, *, time_integrator="ssprk3", **ic_config):
 
 def generate_sd_runner(output_folder, *, time_integrator="rk3", **ic_config):
     """
-    Returns function that runs or reads spd simulation for a given:
+    Returns a runner (read-only without CuPy) for spd with a given:
         - output_folder
         - **ic_config
     """
@@ -93,13 +106,15 @@ def generate_sd_runner(output_folder, *, time_integrator="rk3", **ic_config):
     def f(t, **solver_config):
         path = _get_path("sd", output_folder, t, **solver_config)
 
-        sim = SPD_Simulator(
-            time_integrator=time_integrator, **ic_config, **solver_config, folder=str(path)
-        )
+        config = {**ic_config, **solver_config}
+        if not CUPY_AVAILABLE:
+            config["use_cupy"] = False
+        sim = SPD_Simulator(time_integrator=time_integrator, **config, folder=str(path))
 
         try:
             sim.load_output()
         except Exception:
+            _require_cupy_to_run(path)
             if path.exists():
                 print(f"Removing bad spd output at '{path}'")
                 shutil.rmtree(path)
@@ -128,10 +143,7 @@ def plot_fv_2d_density_map(ax, sim, i=-1, **kwargs):
     y = sim.mesh.faces[1]
     rho = sim.snapshot_history[i].u[sim.params.variable_index_map("rho"), :, :, 0]
 
-    if isinstance(x, cp.ndarray):
-        x = cp.asnumpy(x)
-    if isinstance(y, cp.ndarray):
-        y = cp.asnumpy(y)
+    x, y, rho = (cp_array_to_numpy_array(a) for a in (x, y, rho))
 
     ax.pcolormesh(x, y, rho.T, shading="flat", **kwargs)
     ax.set_aspect("equal")
@@ -177,7 +189,7 @@ def plot_fv_2d_trouble_map(ax, sim, i=-1, **kwargs):
     )
 
     snapshot = sim.snapshot_history[i]
-    xp = cp if mesh.cupy else np
+    xp = cp if CUPY_AVAILABLE and mesh.cupy else np
     u = xp.asarray(snapshot.u)
     idx = params.variable_index_map
     dt = compute_hydro_dt(u, idx, mesh, params.hydro)
@@ -262,7 +274,7 @@ def plot_fv_2d_trouble_map(ax, sim, i=-1, **kwargs):
 
     x, y = mesh.faces[:2]
     flags = troubles[interior][0, :, :, 0].T
-    if xp is cp:
+    if CUPY_AVAILABLE and xp is cp:
         x, y, flags = (cp.asnumpy(a) for a in (x, y, flags))
     ax.pcolormesh(x, y, flags, shading="flat", **kwargs)
     ax.set_aspect("equal")

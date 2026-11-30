@@ -1,7 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
 
-import cupy as cp
 import matplotlib.pyplot as plt
 import numpy as np
 import spd.initial_conditions as spd_ics
@@ -17,6 +16,7 @@ from common import (
 
 from superfv import ics as superfv_ics
 from superfv.boundary_conditions import apply_dirichlet_bc, apply_reflective_bc
+from superfv.tools.device_management import cp_array_to_numpy_array
 from superfv.tools.slicing import crop
 
 gamma = 1.4
@@ -46,7 +46,7 @@ def dirichlet_y1(idx, x, y, z, t, xp):
 
 
 def patch_bc(u, context):
-    x = cp.asnumpy(context.mesh.Centers[0][:, 0, 0])
+    x = cp_array_to_numpy_array(context.mesh.Centers[0][:, 0, 0])
     i = np.max(np.where(x < 1 / 6)[0]).item() + 1 + context.nghost
 
     apply_dirichlet_bc(u, replace(context, f=dirichlet_x0))
