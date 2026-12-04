@@ -48,7 +48,7 @@ def _get_path(solver, output_folder, t, **solver_config):
     if solver not in ("muscl_hancock", "fv", "sd"):
         raise ValueError(f"Invalid {solver=}.")
     return output_folder / "_".join(
-        [solver, f"{t=}"] + [f"{key}={val}" for key, val in solver_config.items()]
+        [solver, f"{t=}"] + [f"{key}={val}" for key, val in sorted(solver_config.items())]
     )
 
 
