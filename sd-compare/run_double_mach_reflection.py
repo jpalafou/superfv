@@ -22,7 +22,7 @@ from superfv.tools.slicing import crop
 
 gamma = 1.4
 
-base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/dmr2")
+base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/dmr")
 
 
 def dirichlet_x0(idx, x, y, z, t, xp):
@@ -96,17 +96,31 @@ def run_sd_simulation(t, *, ndofx, p, **solver_config):
 if __name__ == "__main__":
     t = 0.2
     N = 3200
-    p = 3
-    rtol = 1e-3
-    cfl_nad = False
-    sd_cfl = 0.7
+    p = 7
+    sd_cfl = 0.4
+    cfl_nad = True
+    rtol = 1e-5
     uniform_sd = True
+    suffix = ""
 
     output_dir = Path("out/dmr")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    fv_sim = run_fv_simulation(t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=rtol)
-    sd_sim = run_sd_simulation(t=t, ndofx=N, p=p, cfl_coeff=sd_cfl, NAD_cfl=cfl_nad, tolerance=rtol)
+    fv_sim = run_fv_simulation(
+        t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=rtol, omit_vars=["vx", "vy", "vz"]
+    )
+    sd_sim = run_sd_simulation(
+        t=t,
+        ndofx=N,
+        p=p,
+        cfl_coeff=sd_cfl,
+        NAD_cfl=cfl_nad,
+        tolerance=rtol,
+        limiting_variables=[0, 4],
+        riemann_solver_sd="llf",
+        riemann_solver_fv="hllc",
+        wave_speed_capping=True,
+    )
 
     density_fig, density_axs = plt.subplots(2, 1, sharex=True, sharey=True, figsize=(8, 5))
     density_norm = plt.Normalize()
@@ -123,20 +137,22 @@ if __name__ == "__main__":
     for ax, label in zip(density_axs, ("FV", "SD")):
         ax.set_ylabel(label)
     density_axs[1].set_xlabel(r"$x$")
+    density_axs[1].set_xlim(0, 3)
     density_fig.tight_layout()
-    density_fig.savefig(output_dir / "compare.png", dpi=600)
+    density_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600)
     plt.close(density_fig)
 
     history_fig, history_ax = plt.subplots(figsize=(8, 4))
     plot_fv_fallback_history(history_ax, fv_sim, n_avg=100, label="FV")
     plot_sd_fallback_history(history_ax, sd_sim, n_avg=100, label="SD")
     history_ax.set_xlabel(r"$t$")
+    history_ax.set_xlim(0, 3)
     history_ax.set_ylabel("Limiting fraction")
     history_ax.set_yscale("log")
     history_ax.legend()
     history_ax.grid()
     history_fig.tight_layout()
-    history_fig.savefig(output_dir / "fallback_compare.pdf")
+    history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
     plt.close(history_fig)
 
     # Plot trouble last: the SD helper mutates the simulation and its diagnostics.
@@ -148,5 +164,5 @@ if __name__ == "__main__":
         ax.set_ylabel(label)
     trouble_axs[1].set_xlabel(r"$x$")
     trouble_fig.tight_layout()
-    trouble_fig.savefig(output_dir / "trouble.png", dpi=600)
+    trouble_fig.savefig(output_dir / f"trouble{suffix}.png", dpi=600)
     plt.close(trouble_fig)
