@@ -1,21 +1,19 @@
-import gc
 from functools import partial
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-import numpy as np
 import spd.initial_conditions as spd_ics
 from common import (
     generate_fv_runner,
     generate_muscl_runner,
     generate_sd_runner,
     plot_fv_2d_density_map,
+    plot_fv_2d_trouble_map,
     plot_fv_fallback_history,
     plot_sd_2d_density_map,
+    plot_sd_2d_trouble_map,
     plot_sd_fallback_history,
-    update_maxmin,
 )
-from matplotlib.colors import Normalize
 
 from superfv import ics as superfv_ics
 
@@ -79,90 +77,83 @@ def run_sd_simulation(t, *, ndofy, p, P_background=1.0, **solver_config):
 if __name__ == "__main__":
     t = 1.95
     N = 192
-    degrees = (3, 7)
-    rtols = (1e-5, 1e-3, 1e-1)
-    pressures = (1.0, 100.0)
-    sd_cfl = {3: 0.4, 7: 0.2}
-    nad_cfl = True
+    P_background = 1.0
+    p = 3
+    sd_cfl = 0.7
+    cfl_nad = True
+    rtol = 1e-5
     uniform_sd = True
+    suffix = ""
 
-    # Share the density color scale and finalize its limits before saving.
-    density_norm = Normalize()
-    density_figures = {}
-    rhomax, rhomin = -np.inf, np.inf
-    plot_configs = dict(cmap="afmhot", norm=density_norm)
-    plot_output_path = Path("out/rti")
-    plot_output_path.mkdir(parents=True, exist_ok=True)
-    n_avg = 100
+    output_dir = Path("out/rti")
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    for P_background in pressures:
-        fig, axs = plt.subplots(2, 6, figsize=(15, 15), sharex=True, sharey=True)
-        axs[0, 0].set_ylabel("FV")
-        axs[1, 0].set_ylabel("SD")
+    fv_sim = run_fv_simulation(
+        t=t,
+        ny=N,
+        p=p,
+        P_background=P_background,
+        scale_by_cfl=cfl_nad,
+        omit_vars=["vx", "vy", "vz"],
+        rtol=rtol,
+        MUSCL_limiter="pp2d",
+    )
+    sd_sim = run_sd_simulation(
+        t=t,
+        ndofy=N,
+        p=p,
+        P_background=P_background,
+        cfl_coeff=sd_cfl,
+        NAD_cfl=cfl_nad,
+        tolerance=rtol,
+        riemann_solver_sd="llf",
+        riemann_solver_fv="llf",
+        wave_speed_capping=True,
+        limiting_variables=[0, 4],
+        slope_limiter="pp2d",
+    )
 
-        history_fig, history_axs = plt.subplots(2, 2, figsize=(15, 15), sharex=True, sharey=True)
-        history_axs[0, 0].set_title("FV")
-        history_axs[0, 1].set_title("SD")
-        history_axs[1, 0].set_xlabel(r"$t$")
-        history_axs[1, 1].set_xlabel(r"$t$")
-        history_axs[0, 0].set_yscale("log")
+    density_fig, density_axs = plt.subplots(2, 1, sharex=True, sharey=True, figsize=(2.4, 7))
+    density_norm = plt.Normalize()
+    density_config = dict(cmap="viridis", norm=density_norm)
+    plot_fv_2d_density_map(density_axs[0], fv_sim, **density_config)
+    plot_sd_2d_density_map(density_axs[1], sd_sim, uniform=uniform_sd, **density_config)
+    density_norm.autoscale(
+        [
+            value
+            for ax in density_axs
+            for value in (ax.collections[0].get_array().min(), ax.collections[0].get_array().max())
+        ]
+    )
+    for ax, label in zip(density_axs, ("FV", "SD")):
+        ax.set_ylabel(label)
+    density_axs[1].set_xlabel(r"$x$")
+    density_axs[1].set_xlim(0, 0.25)
+    density_fig.tight_layout()
+    density_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600)
+    plt.close(density_fig)
 
-        for i, p in enumerate(degrees):
-            history_axs[i, 0].set_ylabel(rf"$p={p}$")
-            for j, rtol in enumerate(rtols):
-                col = i * len(rtols) + j
-                exponent = int(np.log10(rtol))
-                axs[0, col].set_title(rf"$p={p}$, $\epsilon=10^{{{exponent}}}$")
-                for row, solver in enumerate(("fv", "sd")):
-                    if solver == "fv":
-                        sim = run_fv_simulation(
-                            t,
-                            ny=N,
-                            p=p,
-                            P_background=P_background,
-                            rtol=rtol,
-                            scale_by_cfl=nad_cfl,
-                        )
-                        plot_fv_2d_density_map(axs[row, col], sim, **plot_configs)
-                        plot_history = plot_fv_fallback_history
-                    else:
-                        sim = run_sd_simulation(
-                            t,
-                            ndofy=N,
-                            p=p,
-                            P_background=P_background,
-                            tolerance=rtol,
-                            NAD_cfl=nad_cfl,
-                            cfl_coeff=sd_cfl[p],
-                        )
-                        plot_sd_2d_density_map(
-                            axs[row, col], sim, uniform=uniform_sd, **plot_configs
-                        )
-                        plot_history = plot_sd_fallback_history
-                    rhomax, rhomin = update_maxmin(sim, rhomax, rhomin, uniform_sd=uniform_sd)
-                    plot_history(
-                        history_axs[i, row],
-                        sim,
-                        n_avg=n_avg,
-                        label=rf"$\epsilon=10^{{{exponent}}}$",
-                    )
-                    del sim
-                    gc.collect()
+    history_fig, history_ax = plt.subplots(figsize=(8, 4))
+    plot_fv_fallback_history(history_ax, fv_sim, n_avg=100, label="FV")
+    plot_sd_fallback_history(history_ax, sd_sim, n_avg=100, label="SD")
+    history_ax.set_xlabel(r"$t$")
+    history_ax.set_ylabel("Limiting fraction")
+    history_ax.set_yscale("log")
+    history_ax.legend()
+    history_ax.grid()
+    history_fig.tight_layout()
+    history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
+    plt.close(history_fig)
 
-        fig.subplots_adjust(wspace=0.1, hspace=0.1)
-        density_figures[P_background] = fig
-        history_axs[0, 0].legend()
-        history_fig.savefig(
-            plot_output_path / f"fallback_history_{N=}_{P_background=}_{nad_cfl=}.png",
-            dpi=300,
-        )
-        plt.close(history_fig)
-
-    print(f"Global density range: {rhomin:.3f} to {rhomax:.3f}")
-    density_norm.vmin = rhomin
-    density_norm.vmax = rhomax
-    for P_background, fig in density_figures.items():
-        fig.savefig(plot_output_path / f"{N=}_{P_background=}_{nad_cfl=}.png", dpi=300)
-        plt.close(fig)
-
-    print("Done!")
+    # Plot trouble last: the SD helper mutates the simulation and its diagnostics.
+    trouble_fig, trouble_axs = plt.subplots(2, 1, sharex=True, sharey=True, figsize=(2.4, 7))
+    trouble_config = dict(cmap="binary", vmin=0, vmax=1)
+    plot_fv_2d_trouble_map(trouble_axs[0], fv_sim, **trouble_config)
+    plot_sd_2d_trouble_map(trouble_axs[1], sd_sim, uniform=False, **trouble_config)
+    for ax, label in zip(trouble_axs, ("FV", "SD")):
+        ax.set_ylabel(label)
+    trouble_axs[1].set_xlabel(r"$x$")
+    trouble_axs[1].set_xlim(0, 0.25)
+    trouble_fig.tight_layout()
+    trouble_fig.savefig(output_dir / f"trouble{suffix}.png", dpi=600)
+    plt.close(trouble_fig)
