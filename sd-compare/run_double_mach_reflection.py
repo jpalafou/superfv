@@ -96,8 +96,8 @@ def run_sd_simulation(t, *, ndofx, p, **solver_config):
 if __name__ == "__main__":
     t = 0.2
     N = 3200
-    p = 7
-    sd_cfl = 0.4
+    p = 3
+    sd_cfl = 0.7
     cfl_nad = True
     rtol = 1e-5
     uniform_sd = True
@@ -107,7 +107,14 @@ if __name__ == "__main__":
     output_dir.mkdir(parents=True, exist_ok=True)
 
     fv_sim = run_fv_simulation(
-        t=t, nx=N, p=p, scale_by_cfl=cfl_nad, rtol=rtol, omit_vars=["vx", "vy", "vz"]
+        t=t,
+        nx=N,
+        p=p,
+        scale_by_cfl=cfl_nad,
+        omit_vars=["vx", "vy", "vz"],
+        # atol=1e-12,
+        rtol=rtol,
+        MUSCL_limiter="pp2d",
     )
     sd_sim = run_sd_simulation(
         t=t,
@@ -116,10 +123,12 @@ if __name__ == "__main__":
         cfl_coeff=sd_cfl,
         NAD_cfl=cfl_nad,
         tolerance=rtol,
-        limiting_variables=[0, 4],
         riemann_solver_sd="llf",
-        riemann_solver_fv="hllc",
+        riemann_solver_fv="llf",
         wave_speed_capping=True,
+        limiting_variables=[0, 4],
+        # atol=1e-12,
+        slope_limiter="pp2d",
     )
 
     density_fig, density_axs = plt.subplots(2, 1, sharex=True, sharey=True, figsize=(8, 5))
@@ -146,7 +155,6 @@ if __name__ == "__main__":
     plot_fv_fallback_history(history_ax, fv_sim, n_avg=100, label="FV")
     plot_sd_fallback_history(history_ax, sd_sim, n_avg=100, label="SD")
     history_ax.set_xlabel(r"$t$")
-    history_ax.set_xlim(0, 3)
     history_ax.set_ylabel("Limiting fraction")
     history_ax.set_yscale("log")
     history_ax.legend()
@@ -163,6 +171,7 @@ if __name__ == "__main__":
     for ax, label in zip(trouble_axs, ("FV", "SD")):
         ax.set_ylabel(label)
     trouble_axs[1].set_xlabel(r"$x$")
+    trouble_axs[1].set_xlim(0, 3)
     trouble_fig.tight_layout()
     trouble_fig.savefig(output_dir / f"trouble{suffix}.png", dpi=600)
     plt.close(trouble_fig)
