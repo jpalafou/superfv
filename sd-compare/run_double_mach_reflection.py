@@ -96,10 +96,10 @@ def run_sd_simulation(t, *, ndofx, p, **solver_config):
 if __name__ == "__main__":
     t = 0.2
     N = 3200
-    p = 3
-    sd_cfl = 0.7
+    p = 7
+    sd_cfl = 0.4
     cfl_nad = True
-    rtol = 1e-5
+    rtol = 1e-2
     uniform_sd = True
     suffix = ""
 
@@ -111,8 +111,8 @@ if __name__ == "__main__":
         nx=N,
         p=p,
         scale_by_cfl=cfl_nad,
-        omit_vars=["vx", "vy", "vz"],
-        # atol=1e-12,
+        # omit_vars=["vx", "vy", "vz"],
+        atol=1e-12,
         rtol=rtol,
         MUSCL_limiter="pp2d",
     )
@@ -123,11 +123,11 @@ if __name__ == "__main__":
         cfl_coeff=sd_cfl,
         NAD_cfl=cfl_nad,
         tolerance=rtol,
-        riemann_solver_sd="llf",
-        riemann_solver_fv="llf",
-        wave_speed_capping=True,
-        limiting_variables=[0, 4],
-        # atol=1e-12,
+        # riemann_solver_sd="llf",
+        # riemann_solver_fv="llf",
+        # wave_speed_capping=True,
+        # limiting_variables=[0, 4],
+        atol=1e-12,
         slope_limiter="pp2d",
     )
 
@@ -156,7 +156,7 @@ if __name__ == "__main__":
     plot_sd_fallback_history(history_ax, sd_sim, n_avg=100, label="SD")
     history_ax.set_xlabel(r"$t$")
     history_ax.set_ylabel("Limiting fraction")
-    history_ax.set_yscale("log")
+    # history_ax.set_yscale("log")
     history_ax.legend()
     history_ax.grid()
     history_fig.tight_layout()
