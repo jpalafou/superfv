@@ -35,9 +35,9 @@ def spd_density_wave(xy, case):
     return np.zeros_like(x)
 
 
-def choose_cfl(p, n):
+def choose_cfl(p, n, base_cfl=0.8):
     """Scale RK4's time step to retain spatial convergence of order p + 1."""
-    return 0.8 * (1 / n) ** (max(p - 3, 0) / 4)
+    return base_cfl * (1 / n) ** (max(p - 3, 0) / 4)
 
 
 generic_run_fv_simulation = generate_fv_runner(
@@ -52,9 +52,7 @@ generic_run_fv_simulation = generate_fv_runner(
 
 def run_fv_simulation(t, *, n, p, cfl=None, **solver_config):
     cfl = choose_cfl(p, n) if cfl is None else cfl
-    defaults = dict(
-        use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=1e-5, MUSCL_limiter="pp2d"
-    )
+    defaults = dict(use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=1e-5, MUSCL_limiter="pp2d")
     return generic_run_fv_simulation(t, nx=n, ny=n, p=p, CFL=cfl, **(defaults | solver_config))
 
 
@@ -71,7 +69,9 @@ def run_sd_simulation(t, *, n, p, riemann_solver="hllc", cfl=None, **solver_conf
     if n % (p + 1):
         raise ValueError(f"n={n} must be divisible by p + 1={p + 1}.")
     nelems = n // (p + 1)
-    cfl = choose_cfl(p, n) if cfl is None else cfl
+    if cfl is None:
+        base_cfl = {3: 0.7, 7: 0.4}[p]
+        cfl = choose_cfl(p, n, base_cfl=base_cfl)
     defaults = dict(NAD_cfl=True, atol=1e-12, tolerance=1e-5, slope_limiter="pp2d")
     return generic_run_sd_simulation(
         t,
