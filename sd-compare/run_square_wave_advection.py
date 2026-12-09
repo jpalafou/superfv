@@ -1,0 +1,97 @@
+"""Advect a centered density square for one orbit on the periodic unit square."""
+
+from functools import partial
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import spd.initial_conditions as spd_ics
+from common import (
+    generate_fv_runner,
+    generate_sd_runner,
+    plot_fv_2d_density_map,
+    plot_fv_2d_trouble_map,
+    plot_fv_fallback_history,
+    plot_sd_2d_density_map,
+    plot_sd_2d_trouble_map,
+    plot_sd_fallback_history,
+)
+
+from superfv import ics
+
+base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/square_wave")
+periodic = ("periodic", "periodic")
+flow = dict(vx=2.0, vy=1.0, vz=0.0, P=1.0)
+
+run_fv_simulation = generate_fv_runner(
+    base_output_path,
+    ic=partial(ics.square, rho_min=1.0, rho_max=2.0, **flow),
+    bcx=periodic,
+    bcy=periodic,
+    positivity_guard=False,
+    cupy=True,
+)
+run_sd_simulation = generate_sd_runner(
+    base_output_path,
+    init_fct=spd_ics.step_function(**flow),
+    BC=(periodic, periodic),
+    use_cupy=True,
+)
+
+
+if __name__ == "__main__":
+    t = 1.0
+    n = 128
+    p = 3
+    nelems = n // (p + 1)
+    tolerances = (1e-5, 1e-3, 1e-2)
+    output_dir = Path("out/square_wave")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    fv_run = partial(run_fv_simulation, t, nx=n, ny=n, p=p)
+    sd_run = partial(run_sd_simulation, t, N=(nelems, nelems), p=p, cfl_coeff=0.7)
+    layout = dict(sharex=True, sharey=True)
+    density_fig, density_axs = plt.subplots(2, len(tolerances) + 1, **layout, figsize=(9, 4))
+    trouble_fig, trouble_axs = plt.subplots(2, len(tolerances), **layout, figsize=(7, 4))
+    history_fig, history_axs = plt.subplots(1, len(tolerances), **layout, figsize=(8, 4))
+    for axs in (density_axs, trouble_axs):
+        axs[0, 0].set_ylabel("FV")
+        axs[1, 0].set_ylabel("SD")
+    history_axs[0].set_ylabel("Limiting fraction")
+    history_axs[0].set_yscale("log")
+    density_norm = plt.Normalize()
+    density_config = dict(cmap="viridis", norm=density_norm)
+    trouble_config = dict(cmap="binary", vmin=0, vmax=1)
+
+    for i, rtol in enumerate(tolerances):
+        fv = fv_run(use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol, MUSCL_limiter="pp2d")
+        sd = sd_run(NAD_cfl=True, atol=1e-12, tolerance=rtol, slope_limiter="pp2d")
+        for ax in (density_axs[0, i], trouble_axs[0, i], history_axs[i]):
+            ax.set_title(f"{rtol=}")
+        plot_fv_2d_density_map(density_axs[0, i], fv, **density_config)
+        plot_sd_2d_density_map(density_axs[1, i], sd, **density_config)
+
+        ax = history_axs[i]
+        plot_fv_fallback_history(ax, fv, n_avg=100, label="FV")
+        plot_sd_fallback_history(ax, sd, n_avg=100, label="SD")
+        ax.set_xlabel(r"$t$")
+        ax.legend()
+        ax.grid()
+
+        # SD trouble detection mutates the solution and its history, so call it last.
+        plot_fv_2d_trouble_map(trouble_axs[0, i], fv, **trouble_config)
+        plot_sd_2d_trouble_map(trouble_axs[1, i], sd, **trouble_config)
+
+    density_axs[0, -1].set_title("Unlimited")
+    plot_fv_2d_density_map(density_axs[0, -1], fv_run(use_MOOD=False), **density_config)
+    plot_sd_2d_density_map(density_axs[1, -1], sd_run(scheme="SD"), **density_config)
+
+    densities = [ax.collections[0].get_array() for ax in density_axs.flat]
+    density_norm.autoscale([min(rho.min() for rho in densities), max(rho.max() for rho in densities)])
+    for fig, name in (
+        (density_fig, "compare.png"),
+        (trouble_fig, "trouble.png"),
+        (history_fig, "fallback_compare.pdf"),
+    ):
+        fig.tight_layout()
+        fig.savefig(output_dir / name, dpi=600)
+        plt.close(fig)
