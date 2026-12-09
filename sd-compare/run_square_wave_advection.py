@@ -42,13 +42,14 @@ if __name__ == "__main__":
     t = 1.0
     n = 128
     p = 3
+    sd_cfl = 0.7
     nelems = n // (p + 1)
     tolerances = (1e-5, 1e-3, 1e-2)
     output_dir = Path("out/square_wave")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     fv_run = partial(run_fv_simulation, t, nx=n, ny=n, p=p)
-    sd_run = partial(run_sd_simulation, t, N=(nelems, nelems), p=p, cfl_coeff=0.7)
+    sd_run = partial(run_sd_simulation, t, N=(nelems, nelems), p=p, cfl_coeff=sd_cfl)
     layout = dict(sharex=True, sharey=True)
     density_fig, density_axs = plt.subplots(2, len(tolerances) + 1, **layout, figsize=(9, 4))
     trouble_fig, trouble_axs = plt.subplots(2, len(tolerances), **layout, figsize=(7, 4))
@@ -86,7 +87,9 @@ if __name__ == "__main__":
     plot_sd_2d_density_map(density_axs[1, -1], sd_run(scheme="SD"), **density_config)
 
     densities = [ax.collections[0].get_array() for ax in density_axs.flat]
-    density_norm.autoscale([min(rho.min() for rho in densities), max(rho.max() for rho in densities)])
+    density_norm.autoscale(
+        [min(rho.min() for rho in densities), max(rho.max() for rho in densities)]
+    )
     for fig, name in (
         (density_fig, "compare.png"),
         (trouble_fig, "trouble.png"),
