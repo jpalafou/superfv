@@ -45,7 +45,6 @@ generic_run_fv_simulation = generate_fv_runner(
     time_integrator="rk4",
     ic=superfv_density_wave,
     gamma=gamma,
-    use_MOOD=True,
     positivity_guard=False,
     cupy=True,
 )
@@ -53,7 +52,10 @@ generic_run_fv_simulation = generate_fv_runner(
 
 def run_fv_simulation(t, *, n, p, cfl=None, **solver_config):
     cfl = choose_cfl(p, n) if cfl is None else cfl
-    return generic_run_fv_simulation(t, nx=n, ny=n, p=p, CFL=cfl, **solver_config)
+    defaults = dict(
+        use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=1e-5, MUSCL_limiter="pp2d"
+    )
+    return generic_run_fv_simulation(t, nx=n, ny=n, p=p, CFL=cfl, **(defaults | solver_config))
 
 
 generic_run_sd_simulation = generate_sd_runner(
@@ -70,6 +72,7 @@ def run_sd_simulation(t, *, n, p, riemann_solver="hllc", cfl=None, **solver_conf
         raise ValueError(f"n={n} must be divisible by p + 1={p + 1}.")
     nelems = n // (p + 1)
     cfl = choose_cfl(p, n) if cfl is None else cfl
+    defaults = dict(NAD_cfl=True, atol=1e-12, tolerance=1e-5, slope_limiter="pp2d")
     return generic_run_sd_simulation(
         t,
         N=(nelems, nelems),
@@ -77,7 +80,7 @@ def run_sd_simulation(t, *, n, p, riemann_solver="hllc", cfl=None, **solver_conf
         cfl_coeff=cfl,
         riemann_solver_sd=riemann_solver,
         riemann_solver_fv=riemann_solver,
-        **solver_config,
+        **(defaults | solver_config),
     )
 
 
@@ -119,10 +122,7 @@ if __name__ == "__main__":
     previous = {}
     for solver, riemann_solver, p, n in configs:
         runner = run_fv_simulation if solver == "fv" else run_sd_simulation
-        if solver == "fv":
-            sim = runner(t, n=n, p=p, riemann_solver=riemann_solver, scale_by_cfl=True)
-        else:
-            sim = runner(t, n=n, p=p, riemann_solver=riemann_solver, NAD_cfl=True)
+        sim = runner(t, n=n, p=p, riemann_solver=riemann_solver)
         L1, Linf = density_error(sim, solver)
         key = (solver, p, riemann_solver)
         row = dict(
