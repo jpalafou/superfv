@@ -8,15 +8,15 @@ import spd.initial_conditions as spd_ics
 from common import (
     generate_fv_runner,
     generate_sd_runner,
-    plot_fv_2d_density_map,
+    get_sd_density_array,
     plot_fv_2d_trouble_map,
     plot_fv_fallback_history,
-    plot_sd_2d_density_map,
     plot_sd_2d_trouble_map,
     plot_sd_fallback_history,
 )
 
 from superfv import ics
+from superfv.tools.device_management import cp_array_to_numpy_array
 
 base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/square_wave")
 periodic = ("periodic", "periodic")
@@ -38,6 +38,18 @@ run_sd_simulation = generate_sd_runner(
 )
 
 
+def plot_density_slices(axs, fv, sd):
+    """Plot the upper middle row of each uniform grid at the final time."""
+    x = cp_array_to_numpy_array(fv.mesh.centers[0])
+    irho = fv.params.variable_index_map("rho")
+    rho_fv = fv.snapshot_history[-1].u[irho, :, fv.mesh.ny // 2, 0]
+    axs[0].plot(x, cp_array_to_numpy_array(rho_fv))
+
+    rho_sd, x_faces, _ = get_sd_density_array(sd, uniform=True)
+    x_sd = (x_faces[:-1] + x_faces[1:]) / 2
+    axs[1].plot(x_sd, sd.dm.asnumpy(rho_sd[rho_sd.shape[0] // 2, :]))
+
+
 if __name__ == "__main__":
     t = 1.0
     n = 128
@@ -54,13 +66,17 @@ if __name__ == "__main__":
     density_fig, density_axs = plt.subplots(2, len(tolerances) + 1, **layout, figsize=(9, 4))
     trouble_fig, trouble_axs = plt.subplots(2, len(tolerances), **layout, figsize=(7, 4))
     history_fig, history_axs = plt.subplots(1, len(tolerances), **layout, figsize=(8, 4))
-    for axs in (density_axs, trouble_axs):
-        axs[0, 0].set_ylabel("FV")
-        axs[1, 0].set_ylabel("SD")
+    slice_y = (n // 2 + 0.5) / n
+    print(f"Plotting density slices at y = {slice_y}", flush=True)
+    density_fig.suptitle(rf"Density at $y={slice_y}$")
+    density_axs[0, 0].set_ylabel(r"FV $\rho$")
+    density_axs[1, 0].set_ylabel(r"SD $\rho$")
+    for ax in density_axs[1]:
+        ax.set_xlabel(r"$x$")
+    trouble_axs[0, 0].set_ylabel("FV")
+    trouble_axs[1, 0].set_ylabel("SD")
     history_axs[0].set_ylabel("Limiting fraction")
     history_axs[0].set_yscale("log")
-    density_norm = plt.Normalize()
-    density_config = dict(cmap="viridis", norm=density_norm)
     trouble_config = dict(cmap="binary", vmin=0, vmax=1)
 
     for i, rtol in enumerate(tolerances):
@@ -68,8 +84,7 @@ if __name__ == "__main__":
         sd = sd_run(NAD_cfl=True, atol=1e-12, tolerance=rtol, slope_limiter="pp2d")
         for ax in (density_axs[0, i], trouble_axs[0, i], history_axs[i]):
             ax.set_title(f"{rtol=}")
-        plot_fv_2d_density_map(density_axs[0, i], fv, **density_config)
-        plot_sd_2d_density_map(density_axs[1, i], sd, **density_config)
+        plot_density_slices(density_axs[:, i], fv, sd)
 
         ax = history_axs[i]
         plot_fv_fallback_history(ax, fv, n_avg=100, label="FV")
@@ -83,15 +98,10 @@ if __name__ == "__main__":
         plot_sd_2d_trouble_map(trouble_axs[1, i], sd, **trouble_config)
 
     density_axs[0, -1].set_title("Unlimited")
-    plot_fv_2d_density_map(density_axs[0, -1], fv_run(use_MOOD=False), **density_config)
-    plot_sd_2d_density_map(density_axs[1, -1], sd_run(scheme="SD"), **density_config)
+    plot_density_slices(density_axs[:, -1], fv_run(use_MOOD=False), sd_run(scheme="SD"))
 
-    densities = [ax.collections[0].get_array() for ax in density_axs.flat]
-    density_norm.autoscale(
-        [min(rho.min() for rho in densities), max(rho.max() for rho in densities)]
-    )
     for fig, name in (
-        (density_fig, "compare.png"),
+        (density_fig, "compare.pdf"),
         (trouble_fig, "trouble.png"),
         (history_fig, "fallback_compare.pdf"),
     ):

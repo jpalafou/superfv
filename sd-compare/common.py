@@ -149,7 +149,7 @@ def plot_fv_2d_density_map(ax, sim, i=-1, **kwargs):
     ax.set_aspect("equal")
 
 
-def _get_sd_density_array(sim, uniform):
+def get_sd_density_array(sim, uniform):
     rho = sim.dm.W_cv[0:1]
     if uniform:
         x, y = sim.regular_faces()
@@ -165,7 +165,7 @@ def _get_sd_density_array(sim, uniform):
 
 
 def plot_sd_2d_density_map(ax, sim, uniform=True, **kwargs):
-    rho, x, y = _get_sd_density_array(sim, uniform)
+    rho, x, y = get_sd_density_array(sim, uniform)
 
     x, y, rho = (sim.dm.asnumpy(a) for a in (x, y, rho))
     ax.pcolormesh(x, y, rho, shading="flat", **kwargs)
@@ -327,7 +327,7 @@ def get_fv_rho_maxmin(sim):
 
 
 def get_sd_rho_maxmin(sim, uniform=False):
-    rho, _, _ = _get_sd_density_array(sim, uniform=uniform)
+    rho, _, _ = get_sd_density_array(sim, uniform=uniform)
     return (rho.max(), rho.min())
 
 
