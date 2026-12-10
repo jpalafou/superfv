@@ -106,9 +106,7 @@ def density_error(sim, solver):
 if __name__ == "__main__":
     t = 1.0
 
-    configs = []
-    for riemann_solver, resolutions in (("hllc", (32, 64, 128)), ("llf", (32, 64))):
-        configs.extend(product(("fv", "sd"), (riemann_solver,), (3, 7), resolutions))
+    configs = product(["fv", "sd"], ["hllc"], [3, 7], [32, 64, 128])
 
     output_dir = Path("out/sinus")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -148,7 +146,7 @@ if __name__ == "__main__":
             csv.DictWriter(f, fieldnames=fieldnames).writerow(row)
 
     fig, ax = plt.subplots(figsize=(8, 8))
-    for solver, riemann_solver, p in product(("fv", "sd"), ("hllc", "llf"), (3, 7)):
+    for solver, riemann_solver, p in product(["fv", "sd"], ["hllc"], [3, 7]):
         rows = [
             row
             for row in data
@@ -157,12 +155,13 @@ if __name__ == "__main__":
         ax.plot(
             [row["n"] for row in rows],
             [row["Linf"] for row in rows],
-            marker="s" if p == 3 else "o",
-            linestyle="-" if riemann_solver == "hllc" else "--",
-            label=f"{solver.upper()}, p={p}, {riemann_solver}",
+            marker="o",
+            mfc="none",
+            linestyle="-",
+            label=f"{solver.upper()}, p={p}",
         )
     ax.set_xlabel("N")
-    ax.set_ylabel(r"$\mathcal{L}^\infty$ error")
+    ax.set_ylabel(r"$\mathcal{L}^1$ error")
     ax.set_xscale("log", base=2)
     ax.set_yscale("log")
     ax.grid()
