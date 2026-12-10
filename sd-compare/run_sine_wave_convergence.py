@@ -11,6 +11,13 @@ from superfv import ics as superfv_ics
 from superfv.tools.device_management import cp_array_to_numpy_array
 
 gamma = 5 / 3
+ndim = 2
+
+if ndim not in (1, 2):
+    raise ValueError("ndim must be 1 or 2.")
+
+vx, vy = (1.0, 0.0) if ndim == 1 else (2.0, 1.0)
+slope_limiter = "moncen" if ndim == 1 else "pp2d"
 
 base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/sinus")
 
@@ -18,22 +25,17 @@ superfv_density_wave = partial(
     superfv_ics.sinus,
     rho_min=1.0,
     rho_max=2.0,
-    vx=2.0,
-    vy=1.0,
+    vx=vx,
+    vy=vy,
     vz=0.0,
     P=1.0,
 )
 
 
-def spd_density_wave(xy, case):
-    x, y = xy
+def spd_density_wave(coords, case):
     if case == 0:
-        return 1.5 + 0.5 * np.sin(2 * np.pi * (x + y))
-    if case == 1:
-        return np.full_like(x, 2.0)
-    if case in (2, 4):
-        return np.ones_like(x)
-    return np.zeros_like(x)
+        return 1.5 + 0.5 * np.sin(2 * np.pi * np.sum(coords, axis=0))
+    return np.full_like(coords[0], {1: vx, 2: vy, 4: 1.0}.get(case, 0.0))
 
 
 def choose_cfl(p, n, base_cfl=0.8):
@@ -53,8 +55,11 @@ generic_run_fv_simulation = generate_fv_runner(
 
 def run_fv_simulation(t, *, n, p, cfl=None, **solver_config):
     cfl = choose_cfl(p, n) if cfl is None else cfl
-    defaults = dict(use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=1e-5, MUSCL_limiter="pp2d")
-    return generic_run_fv_simulation(t, nx=n, ny=n, p=p, CFL=cfl, **(defaults | solver_config))
+    defaults = dict(
+        use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=1e-5, MUSCL_limiter=slope_limiter
+    )
+    ny = 1 if ndim == 1 else n
+    return generic_run_fv_simulation(t, nx=n, ny=ny, p=p, CFL=cfl, **(defaults | solver_config))
 
 
 generic_run_sd_simulation = generate_sd_runner(
@@ -73,10 +78,10 @@ def run_sd_simulation(t, *, n, p, riemann_solver="hllc", cfl=None, **solver_conf
     if cfl is None:
         base_cfl = {3: 0.7, 7: 0.4}[p]
         cfl = choose_cfl(p, n, base_cfl=base_cfl)
-    defaults = dict(NAD_cfl=True, atol=1e-12, tolerance=1e-5, slope_limiter="pp2d")
+    defaults = dict(NAD_cfl=True, atol=1e-12, tolerance=1e-5, slope_limiter=slope_limiter)
     return generic_run_sd_simulation(
         t,
-        N=(nelems, nelems),
+        N=(nelems,) * ndim,
         p=p,
         cfl_coeff=cfl,
         riemann_solver_sd=riemann_solver,
@@ -102,10 +107,12 @@ def density_error(sim, solver):
     error = absolute_density_error(sim, solver)
     weights = None
     if solver == "sd":
-        dx = np.diff(sim.fp["x"]) * sim.h["x"]
-        dy = np.diff(sim.fp["y"]) * sim.h["y"]
-        # SD arrays end in (subcell_y, subcell_x), repeated over elements.
-        weights = np.broadcast_to(dy[:, None] * dx[None, :], error.shape)
+        widths = np.diff(sim.fp["x"]) * sim.h["x"]
+        if sim.ndim == 2:
+            dy = np.diff(sim.fp["y"]) * sim.h["y"]
+            # SD arrays end in (subcell_y, subcell_x), repeated over elements.
+            widths = dy[:, None] * widths[None, :]
+        weights = np.broadcast_to(widths, error.shape)
     return float(np.average(error, weights=weights)), float(np.max(error))
 
 
@@ -116,7 +123,8 @@ def density_error_map(sim, solver):
         return tuple(cp_array_to_numpy_array(a) for a in (x, y, error[:, :, 0].T))
 
     ngh = sim.Nghc
-    x, y = (sim.dm.asnumpy(sim.faces[dim][ngh:-ngh]) for dim in ("x", "y"))
+    x = sim.dm.asnumpy(sim.faces["x"][ngh:-ngh])
+    y = sim.dm.asnumpy(sim.faces["y"][ngh:-ngh]) if sim.ndim == 2 else None
     return x, y, sim.transpose_to_fv(error[np.newaxis])[0]
 
 
@@ -192,16 +200,24 @@ if __name__ == "__main__":
     fig.savefig(plot_path, bbox_inches="tight")
     plt.close(fig)
 
-    fig, axes = plt.subplots(2, 2, figsize=(8, 8), sharex=True, sharey=True, layout="constrained")
+    fig, axes = plt.subplots(
+        2, 2, figsize=(8, 8), sharex=True, sharey=ndim == 2, layout="constrained"
+    )
     for ax, (p, solver) in zip(axes.flat, product(degrees, solvers), strict=True):
         x, y, error = error_maps[solver, p]
-        image = ax.pcolormesh(x, y, error, shading="flat", rasterized=True)
         ax.set(title=f"{solver.upper()}{p + 1}", xlabel="$x$")
         ax.tick_params(labelbottom=True)
-        ax.set_aspect("equal")
-        cax = ax.inset_axes([1, 0, 0.05, 1])
-        fig.colorbar(image, cax=cax, label=r"$|\Delta\rho|$")
-    fig.suptitle(rf"Absolute density error, HLLC, ${map_resolution} \times {map_resolution}$ DOFs")
-    fig.supylabel("$y$")
+        if ndim == 1:
+            ax.stairs(error.ravel(), x, baseline=None)
+            ax.set_ylabel(r"$|\Delta\rho|$")
+        else:
+            image = ax.pcolormesh(x, y, error, shading="flat", rasterized=True)
+            ax.set_aspect("equal")
+            cax = ax.inset_axes([1, 0, 0.05, 1])
+            fig.colorbar(image, cax=cax, label=r"$|\Delta\rho|$")
+    dofs = r" \times ".join([str(map_resolution)] * ndim)
+    fig.suptitle(rf"Absolute density error, HLLC, ${dofs}$ DOFs")
+    if ndim == 2:
+        fig.supylabel("$y$")
     fig.savefig(output_dir / "error_maps.pdf")
     plt.close(fig)
