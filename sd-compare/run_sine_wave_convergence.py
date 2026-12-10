@@ -49,7 +49,7 @@ generic_run_fv_simulation = generate_fv_runner(
     ic=superfv_density_wave,
     gamma=gamma,
     positivity_guard=False,
-    cupy=True,
+    cupy=ndim==2,
 )
 
 
@@ -67,7 +67,7 @@ generic_run_sd_simulation = generate_sd_runner(
     time_integrator="rk4",
     init_fct=spd_density_wave,
     gamma=gamma,
-    use_cupy=True,
+    use_cupy=ndim==2,
 )
 
 
