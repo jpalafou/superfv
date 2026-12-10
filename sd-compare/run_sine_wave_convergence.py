@@ -198,11 +198,12 @@ if __name__ == "__main__":
     for ax, (p, solver) in zip(axes.flat, product(degrees, solvers), strict=True):
         x, y, error = error_maps[solver, p]
         image = ax.pcolormesh(x, y, error, vmin=vmin, vmax=vmax, shading="flat", rasterized=True)
-        ax.set_title(f"{solver.upper()}{p + 1}")
+        ax.set(title=f"{solver.upper()}{p + 1}", xlabel="$x$")
+        ax.tick_params(labelbottom=True)
         ax.set_aspect("equal")
-    fig.suptitle(rf"HLLC, ${map_resolution} \times {map_resolution}$ DOFs")
-    fig.supxlabel("$x$")
+        cax = ax.inset_axes([1, 0, 0.05, 1])
+        fig.colorbar(image, cax=cax, label=r"$|\Delta\rho|$")
+    fig.suptitle(rf"Absolute density error, HLLC, ${map_resolution} \times {map_resolution}$ DOFs")
     fig.supylabel("$y$")
-    fig.colorbar(image, ax=axes, label=r"Absolute density error $|\Delta\rho|$")
     fig.savefig(output_dir / "error_maps.pdf")
     plt.close(fig)
