@@ -8,6 +8,7 @@ import numpy as np
 from common import generate_fv_runner, generate_sd_runner
 
 from superfv import ics as superfv_ics
+from superfv.tools.device_management import cp_array_to_numpy_array
 
 gamma = 5 / 3
 
@@ -84,8 +85,7 @@ def run_sd_simulation(t, *, n, p, riemann_solver="hllc", cfl=None, **solver_conf
     )
 
 
-def density_error(sim, solver):
-    weights = None
+def absolute_density_error(sim, solver):
     if solver == "fv":
         irho = sim.params.variable_index_map("rho")
         rho0 = sim.snapshot_history[0].u[irho]
@@ -93,20 +93,40 @@ def density_error(sim, solver):
     elif solver == "sd":
         rho0 = sim.dm.asnumpy(sim.W_init_cv[0])
         rho1 = sim.dm.asnumpy(sim.dm.W_cv[0])
+    else:
+        raise ValueError(f"Unknown solver '{solver}'.")
+    return np.abs(rho1 - rho0)
+
+
+def density_error(sim, solver):
+    error = absolute_density_error(sim, solver)
+    weights = None
+    if solver == "sd":
         dx = np.diff(sim.fp["x"]) * sim.h["x"]
         dy = np.diff(sim.fp["y"]) * sim.h["y"]
         # SD arrays end in (subcell_y, subcell_x), repeated over elements.
-        weights = np.broadcast_to(dy[:, None] * dx[None, :], rho0.shape)
-    else:
-        raise ValueError(f"Unknown solver '{solver}'.")
-    error = np.abs(rho1 - rho0)
+        weights = np.broadcast_to(dy[:, None] * dx[None, :], error.shape)
     return float(np.average(error, weights=weights)), float(np.max(error))
+
+
+def density_error_map(sim, solver):
+    error = absolute_density_error(sim, solver)
+    if solver == "fv":
+        x, y = sim.mesh.faces[:2]
+        return tuple(cp_array_to_numpy_array(a) for a in (x, y, error[:, :, 0].T))
+
+    ngh = sim.Nghc
+    x, y = (sim.dm.asnumpy(sim.faces[dim][ngh:-ngh]) for dim in ("x", "y"))
+    return x, y, sim.transpose_to_fv(error[np.newaxis])[0]
 
 
 if __name__ == "__main__":
     t = 1.0
 
-    configs = product(["fv", "sd"], ["hllc"], [3, 7], [32, 64, 128])
+    solvers = ("fv", "sd")
+    degrees = (3, 7)
+    map_resolution = 128
+    configs = product(solvers, ["hllc"], degrees, [32, 64, map_resolution])
 
     output_dir = Path("out/sinus")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -118,10 +138,13 @@ if __name__ == "__main__":
 
     data = []
     previous = {}
+    error_maps = {}
     for solver, riemann_solver, p, n in configs:
         runner = run_fv_simulation if solver == "fv" else run_sd_simulation
         sim = runner(t, n=n, p=p, riemann_solver=riemann_solver)
         L1, Linf = density_error(sim, solver)
+        if n == map_resolution:
+            error_maps[solver, p] = density_error_map(sim, solver)
         key = (solver, p, riemann_solver)
         row = dict(
             solver=solver,
@@ -146,7 +169,7 @@ if __name__ == "__main__":
             csv.DictWriter(f, fieldnames=fieldnames).writerow(row)
 
     fig, ax = plt.subplots(figsize=(8, 8))
-    for solver, riemann_solver, p in product(["fv", "sd"], ["hllc"], [3, 7]):
+    for solver, riemann_solver, p in product(solvers, ["hllc"], degrees):
         rows = [
             row
             for row in data
@@ -167,4 +190,19 @@ if __name__ == "__main__":
     ax.grid()
     ax.legend()
     fig.savefig(plot_path, bbox_inches="tight")
+    plt.close(fig)
+
+    vmin = min(error.min() for _, _, error in error_maps.values())
+    vmax = max(error.max() for _, _, error in error_maps.values())
+    fig, axes = plt.subplots(2, 2, figsize=(8, 8), sharex=True, sharey=True, layout="constrained")
+    for ax, (p, solver) in zip(axes.flat, product(degrees, solvers), strict=True):
+        x, y, error = error_maps[solver, p]
+        image = ax.pcolormesh(x, y, error, vmin=vmin, vmax=vmax, shading="flat", rasterized=True)
+        ax.set_title(f"{solver.upper()}{p + 1}")
+        ax.set_aspect("equal")
+    fig.suptitle(rf"HLLC, ${map_resolution} \times {map_resolution}$ DOFs")
+    fig.supxlabel("$x$")
+    fig.supylabel("$y$")
+    fig.colorbar(image, ax=axes, label=r"Absolute density error $|\Delta\rho|$")
+    fig.savefig(output_dir / "error_maps.pdf")
     plt.close(fig)
