@@ -192,12 +192,10 @@ if __name__ == "__main__":
     fig.savefig(plot_path, bbox_inches="tight")
     plt.close(fig)
 
-    vmin = min(error.min() for _, _, error in error_maps.values())
-    vmax = max(error.max() for _, _, error in error_maps.values())
     fig, axes = plt.subplots(2, 2, figsize=(8, 8), sharex=True, sharey=True, layout="constrained")
     for ax, (p, solver) in zip(axes.flat, product(degrees, solvers), strict=True):
         x, y, error = error_maps[solver, p]
-        image = ax.pcolormesh(x, y, error, vmin=vmin, vmax=vmax, shading="flat", rasterized=True)
+        image = ax.pcolormesh(x, y, error, shading="flat", rasterized=True)
         ax.set(title=f"{solver.upper()}{p + 1}", xlabel="$x$")
         ax.tick_params(labelbottom=True)
         ax.set_aspect("equal")
