@@ -49,7 +49,7 @@ generic_run_fv_simulation = generate_fv_runner(
     ic=superfv_density_wave,
     gamma=gamma,
     positivity_guard=False,
-    cupy=ndim==2,
+    cupy=ndim == 2,
 )
 
 
@@ -67,7 +67,7 @@ generic_run_sd_simulation = generate_sd_runner(
     time_integrator="rk4",
     init_fct=spd_density_wave,
     gamma=gamma,
-    use_cupy=ndim==2,
+    use_cupy=ndim == 2,
 )
 
 
@@ -129,31 +129,29 @@ def density_error_map(sim, solver):
 
 
 if __name__ == "__main__":
-    t = 1.0
-
+    times = (1.0, 100.0)
     solvers = ("fv", "sd")
     degrees = (3, 7)
     map_resolution = 128
-    configs = product(solvers, ["hllc"], degrees, [32, 64, map_resolution])
+    configs = product(times, solvers, ["hllc"], degrees, [32, 64, map_resolution])
 
     output_dir = Path("out/sinus")
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / "errors.csv"
     plot_path = output_dir / "errors.pdf"
-    fieldnames = ["solver", "p", "n", "riemann_solver", "L1", "L1_rate", "Linf", "Linf_rate"]
+    fieldnames = ["solver", "p", "n", "riemann_solver", "L1", "L1_rate", "Linf", "Linf_rate", "t"]
     with open(csv_path, "w", newline="") as f:
         csv.DictWriter(f, fieldnames=fieldnames).writeheader()
 
-    data = []
-    previous = {}
+    data = {t: {} for t in times}
     error_maps = {}
-    for solver, riemann_solver, p, n in configs:
+    for t, solver, riemann_solver, p, n in configs:
         runner = run_fv_simulation if solver == "fv" else run_sd_simulation
         sim = runner(t, n=n, p=p, riemann_solver=riemann_solver)
         L1, Linf = density_error(sim, solver)
-        if n == map_resolution:
+        if t == 1.0 and n == map_resolution:
             error_maps[solver, p] = density_error_map(sim, solver)
-        key = (solver, p, riemann_solver)
+        rows = data[t].setdefault((solver, riemann_solver, p), [])
         row = dict(
             solver=solver,
             p=p,
@@ -163,40 +161,36 @@ if __name__ == "__main__":
             L1_rate="",
             Linf=Linf,
             Linf_rate="",
+            t=t,
         )
-        if key in previous:
-            old = previous[key]
+        if rows:
+            old = rows[-1]
             scale = np.log(n / old["n"])
             if L1 > 0 and old["L1"] > 0:
                 row["L1_rate"] = np.log(old["L1"] / L1) / scale
             if Linf > 0 and old["Linf"] > 0:
                 row["Linf_rate"] = np.log(old["Linf"] / Linf) / scale
-        previous[key] = row
-        data.append(row)
+        rows.append(row)
         with open(csv_path, "a", newline="") as f:
             csv.DictWriter(f, fieldnames=fieldnames).writerow(row)
 
-    fig, ax = plt.subplots(figsize=(8, 8))
-    for solver, riemann_solver, p in product(solvers, ["hllc"], degrees):
-        rows = [
-            row
-            for row in data
-            if (row["solver"], row["riemann_solver"], row["p"]) == (solver, riemann_solver, p)
-        ]
-        ax.plot(
-            [row["n"] for row in rows],
-            [row["Linf"] for row in rows],
-            marker="o",
-            mfc="none",
-            linestyle="-",
-            label=f"{solver.upper()}, p={p}",
-        )
-    ax.set_xlabel("N")
-    ax.set_ylabel(r"$\mathcal{L}^1$ error")
-    ax.set_xscale("log", base=2)
-    ax.set_yscale("log")
-    ax.grid()
-    ax.legend()
+    fig, axes = plt.subplots(1, 2, figsize=(16, 8), sharex=True, sharey=True, layout="constrained")
+    for t, ax in zip(times, axes, strict=True):
+        for (solver, _, p), rows in data[t].items():
+            ax.plot(
+                [row["n"] for row in rows],
+                [row["Linf"] for row in rows],
+                marker="o",
+                mfc="none",
+                linestyle="-",
+                label=f"{solver.upper()}, p={p}",
+            )
+        ax.set(title=f"$t={t:g}$", xlabel="N")
+        ax.grid()
+        ax.legend()
+    axes[0].set_ylabel(r"$\mathcal{L}^\infty$ error")
+    axes[0].set_xscale("log", base=2)
+    axes[0].set_yscale("log")
     fig.savefig(plot_path, bbox_inches="tight")
     plt.close(fig)
 
