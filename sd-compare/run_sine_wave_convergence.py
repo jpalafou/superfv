@@ -174,23 +174,25 @@ if __name__ == "__main__":
         with open(csv_path, "a", newline="") as f:
             csv.DictWriter(f, fieldnames=fieldnames).writerow(row)
 
-    fig, axes = plt.subplots(1, 2, figsize=(16, 8), sharex=True, sharey=True, layout="constrained")
-    for t, ax in zip(times, axes, strict=True):
-        for (solver, _, p), rows in data[t].items():
+    fig, ax = plt.subplots(figsize=(8, 8), layout="constrained")
+    for i, key in enumerate(data[times[0]]):
+        solver, _, p = key
+        for t, linestyle in zip(times, ("-", "--"), strict=True):
+            rows = data[t][key]
             ax.plot(
                 [row["n"] for row in rows],
                 [row["Linf"] for row in rows],
                 marker="o",
                 mfc="none",
-                linestyle="-",
-                label=f"{solver.upper()}, p={p}",
+                color=f"C{i}",
+                linestyle=linestyle,
+                label=f"{solver.upper()}, p={p}, t={t:g}",
             )
-        ax.set(title=f"$t={t:g}$", xlabel="N")
-        ax.grid()
-        ax.legend()
-    axes[0].set_ylabel(r"$\mathcal{L}^\infty$ error")
-    axes[0].set_xscale("log", base=2)
-    axes[0].set_yscale("log")
+    ax.set(xlabel="N", ylabel=r"$\mathcal{L}^\infty$ error")
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.grid()
+    ax.legend()
     fig.savefig(plot_path, bbox_inches="tight")
     plt.close(fig)
 
