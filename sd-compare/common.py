@@ -20,21 +20,12 @@ if CUPY_AVAILABLE:
     import cupy as cp
 
 
-def _require_cupy_to_run(path):
-    if not CUPY_AVAILABLE:
-        raise RuntimeError(
-            f"Cannot load output from '{path}'. CuPy is unavailable, so runners are "
-            "read-only and cannot generate or replace outputs."
-        )
-
-
 def _load_fv_output(path):
     try:
         sim = HydroSolverOutput(path)
         if any(getattr(sim, name) is None for name in ("mesh", "step_history", "snapshot_history")):
             raise ValueError(f"Incomplete superfv output at '{path}'.")
     except Exception:
-        _require_cupy_to_run(path)
         if path.exists():
             print(f"Removing bad superfv output at '{path}'")
             shutil.rmtree(path)
@@ -114,7 +105,6 @@ def generate_sd_runner(output_folder, *, time_integrator="rk3", **ic_config):
         try:
             sim.load_output()
         except Exception:
-            _require_cupy_to_run(path)
             if path.exists():
                 print(f"Removing bad spd output at '{path}'")
                 shutil.rmtree(path)
