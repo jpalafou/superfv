@@ -54,7 +54,6 @@ if __name__ == "__main__":
     t = 1.0
     n = 96
     v0 = 5.0
-    slope_limiter = "pp2d"
     mach_numbers = (0.1, 0.01, 0.001)
     y_slice = 0.5
     x_exact = np.linspace(0.0, 1.0, 1001)
@@ -83,33 +82,19 @@ if __name__ == "__main__":
         ax.plot(x_exact, exact_mach / M_max, color="black", label="Analytical")
 
         slice_config = dict(y_slice=y_slice, t=t, v0=v0, M_max=M_max)
-        muscl = run_muscl_hancock_simulation(t, nx=n, ny=n, MUSCL_limiter=slope_limiter)
+        muscl = run_muscl_hancock_simulation(t, nx=n, ny=n, MUSCL_limiter="pp2d")
         plot_mach_slice(
             ax, *fv_mach_data(muscl), **slice_config, color="gray", label="MUSCL-Hancock"
         )
         for p in (3, 7):
-            fv = run_fv_simulation(
-                t,
-                nx=n,
-                ny=n,
-                p=p,
-                use_MOOD=True,
-                scale_by_cfl=True,
-                atol=1e-12,
-                rtol=1e-5,
-                MUSCL_limiter=slope_limiter,
-            )
+            fv = run_fv_simulation(t, nx=n, ny=n, p=p, use_MOOD=False)
             nelems = n // (p + 1)
             sd = run_sd_simulation(
                 t,
                 N=(nelems, nelems),
                 p=p,
-                scheme="SDFB",
+                scheme="SD",
                 cfl_coeff=0.4,
-                NAD_cfl=True,
-                atol=1e-12,
-                tolerance=1e-5,
-                slope_limiter=slope_limiter,
             )
             plot_mach_slice(ax, *fv_mach_data(fv), **slice_config, label=f"FV{p + 1}")
             plot_mach_slice(ax, *sd_mach_data(sd), **slice_config, label=f"SD{p + 1}")
