@@ -47,7 +47,7 @@ def plot_mach_slice(ax, centers, fields, *, y_slice, t, v0, M_max, **style):
     weight = (y_slice - y[lower]) / (y[upper] - y[lower])
     slice_fields = [(1 - weight) * field[lower] + weight * field[upper] for field in fields]
     mach = compute_M(x, y_slice, slice_fields, t=t, v0=v0)
-    ax.plot(x, mach / M_max, **style)
+    ax.plot(x, mach / M_max, linestyle="-", marker="o", ms=3, mfc="none", **style)
 
 
 if __name__ == "__main__":
