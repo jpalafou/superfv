@@ -94,7 +94,7 @@ if __name__ == "__main__":
                 N=(nelems, nelems),
                 p=p,
                 scheme="SD",
-                cfl_coeff=0.4,
+                cfl_coeff={3: 0.7, 7: 0.4}[p],
             )
             plot_mach_slice(ax, *fv_mach_data(fv), **slice_config, label=f"FV{p + 1}")
             plot_mach_slice(ax, *sd_mach_data(sd), **slice_config, label=f"SD{p + 1}")
