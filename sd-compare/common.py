@@ -162,7 +162,7 @@ def plot_sd_2d_density_map(ax, sim, uniform=True, **kwargs):
     ax.set_aspect("equal")
 
 
-def plot_fv_2d_trouble_map(ax, sim, i=-1, **kwargs):
+def get_fv_trouble_array(sim, i=-1):
     """Recompute binary trouble flags from one forward-Euler candidate at snapshot i."""
     params, mesh = sim.params, sim.mesh
     scheme = params.fv_scheme
@@ -266,17 +266,20 @@ def plot_fv_2d_trouble_map(ax, sim, i=-1, **kwargs):
     flags = troubles[interior][0, :, :, 0].T
     if CUPY_AVAILABLE and xp is cp:
         x, y, flags = (cp.asnumpy(a) for a in (x, y, flags))
+    return flags, x, y
+
+
+def plot_fv_2d_trouble_map(ax, sim, i=-1, **kwargs):
+    flags, x, y = get_fv_trouble_array(sim, i)
     ax.pcolormesh(x, y, flags, shading="flat", **kwargs)
     ax.set_aspect("equal")
 
 
-def plot_sd_2d_trouble_map(ax, sim, uniform=False, **kwargs):
+def get_sd_trouble_array(sim):
     """Recompute forward-Euler flags in place; call last when plotting a snapshot.
 
     Leaves sim in FV layout and appends a diagnostic trouble count.
     """
-    if uniform:
-        raise NotImplementedError("Uniform remapping of trouble flags is not implemented.")
     if sim.ndim != 2:
         raise ValueError("Trouble maps require a 2D simulation.")
     if sim.ader:
@@ -285,7 +288,7 @@ def plot_sd_2d_trouble_map(ax, sim, uniform=False, **kwargs):
         raise ValueError("Trouble maps require an SD simulation with trouble detection.")
 
     warnings.warn(
-        "plot_sd_2d_trouble_map mutates sim: it leaves sim in FV layout and appends "
+        "get_sd_trouble_array mutates sim: it leaves sim in FV layout and appends "
         "a diagnostic trouble count. Call it last when plotting a snapshot.",
         stacklevel=2,
     )
@@ -307,6 +310,14 @@ def plot_sd_2d_trouble_map(ax, sim, uniform=False, **kwargs):
     x, y = (lo.faces[dim][ngh:-ngh] for dim in ("x", "y"))
     flags = lo.dm.troubles[0]
     x, y, flags = (lo.dm.asnumpy(a) for a in (x, y, flags))
+    return flags, x, y
+
+
+def plot_sd_2d_trouble_map(ax, sim, uniform=False, **kwargs):
+    """Plot forward-Euler flags in place. Call last when plotting a snapshot."""
+    if uniform:
+        raise NotImplementedError("Uniform remapping of trouble flags is not implemented.")
+    flags, x, y = get_sd_trouble_array(sim)
     ax.pcolormesh(x, y, flags, shading="flat", **kwargs)
     ax.set_aspect("equal")
 
