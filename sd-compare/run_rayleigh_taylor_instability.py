@@ -78,8 +78,8 @@ if __name__ == "__main__":
     t = 1.95
     N = 192 * 4
     P_background = 1.0
-    p = 3
-    sd_cfl = 0.7
+    degrees = (3, 7)
+    tolerances = (1e-5, 1e-3, 1e-2)
     cfl_nad = True
     uniform_sd = True
     suffix = ""
@@ -87,75 +87,78 @@ if __name__ == "__main__":
     output_dir = Path("out/rti")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    density_fig, density_axs = plt.subplots(2, 3, sharex=True, sharey=True, figsize=(4, 7))
+    density_fig = plt.figure(figsize=(7.2, 8.4))
+    pairs = density_fig.subfigures(1, len(tolerances), wspace=0)
     density_norm = plt.Normalize()
     density_config = dict(cmap="viridis", norm=density_norm)
+    history_fig, history_axs = plt.subplots(
+        len(degrees),
+        len(tolerances),
+        sharex=True,
+        sharey=True,
+        figsize=(9, 6),
+        layout="constrained",
+    )
+    history_axs[0, 0].set_yscale("log")
 
-    history_fig, history_axs = plt.subplots(1, 3, sharex=True, sharey=True, figsize=(8, 4))
-    for ax in history_axs.flatten():
-        ax.set_xlabel(r"$t$")
-    history_axs[0].set_yscale("log")
-    history_axs[0].set_ylabel("Limiting fraction")
+    for i, (rtol, pair) in enumerate(zip(tolerances, pairs)):
+        title = f"{rtol=}"
+        pair.suptitle(title)
+        axs = pair.subplots(len(degrees), 2, sharex=True, sharey=True)
+        pair.subplots_adjust(left=0.12, right=0.88, bottom=0.05, top=0.91, wspace=0.08, hspace=0.05)
+        axs[0, 0].set_title("FV")
+        axs[0, 1].set_title("SD")
+        history_axs[0, i].set_title(title)
+        history_axs[-1, i].set_xlabel(r"$t$")
 
-    density_axs[0, 0].set_ylabel("FV")
-    density_axs[1, 0].set_ylabel("SD")
-    for i, rtol in enumerate([1e-5, 1e-3, 1e-2]):
-        fv_sim = run_fv_simulation(
-            t=t,
-            ny=N,
-            p=p,
-            P_background=P_background,
-            scale_by_cfl=cfl_nad,
-            # omit_vars=["vx", "vy", "vz"],
-            atol=1e-12,
-            rtol=rtol,
-            MUSCL_limiter="pp2d",
-        )
-        sd_sim = run_sd_simulation(
-            t=t,
-            ndofy=N,
-            p=p,
-            P_background=P_background,
-            cfl_coeff=sd_cfl,
-            NAD_cfl=cfl_nad,
-            tolerance=rtol,
-            # riemann_solver_sd="llf",
-            # riemann_solver_fv="llf",
-            # wave_speed_capping=True,
-            # limiting_variables=[0, 4],
-            atol=1e-12,
-            slope_limiter="pp2d",
-        )
+        for row, p in enumerate(degrees):
+            fv_ax, sd_ax = axs[row]
+            ax = history_axs[row, i]
+            if i == 0:
+                fv_ax.set_ylabel(rf"$p={p}$")
+                ax.set_ylabel(rf"$p={p}$" + "\nLimiting fraction")
+            else:
+                fv_ax.tick_params(labelleft=False)
 
-        density_axs[0, i].set_title(f"{rtol=}")
-        plot_fv_2d_density_map(density_axs[0, i], fv_sim, **density_config)
-        plot_sd_2d_density_map(density_axs[1, i], sd_sim, uniform=uniform_sd, **density_config)
+            fv_sim = run_fv_simulation(
+                t=t,
+                ny=N,
+                p=p,
+                P_background=P_background,
+                scale_by_cfl=cfl_nad,
+                atol=1e-12,
+                rtol=rtol,
+                MUSCL_limiter="pp2d",
+            )
+            sd_sim = run_sd_simulation(
+                t=t,
+                ndofy=N,
+                p=p,
+                P_background=P_background,
+                cfl_coeff={3: 0.7, 7: 0.4}[p],
+                NAD_cfl=cfl_nad,
+                tolerance=rtol,
+                atol=1e-12,
+                slope_limiter="pp2d",
+            )
 
-        history_axs[i].set_title(f"{rtol=}")
-        plot_fv_fallback_history(history_axs[i], fv_sim, n_avg=100, label="FV")
-        plot_sd_fallback_history(history_axs[i], sd_sim, n_avg=100, label="SD")
+            plot_fv_2d_density_map(fv_ax, fv_sim, **density_config)
+            plot_sd_2d_density_map(sd_ax, sd_sim, uniform=uniform_sd, **density_config)
+            plot_fv_fallback_history(ax, fv_sim, n_avg=100, label="FV")
+            plot_sd_fallback_history(ax, sd_sim, n_avg=100, label="SD")
+            ax.grid()
 
     density_norm.autoscale(
         [
             value
-            for ax in density_axs.flatten()
+            for ax in density_fig.axes
             for value in (ax.collections[0].get_array().min(), ax.collections[0].get_array().max())
         ]
     )
-    # for ax, label in zip(density_axs, ("FV", "SD")):
-    #     ax.set_ylabel(label)
-    # density_axs[1].set_xlabel(r"$x$")
-    # density_axs[1].set_xlim(0, 0.25)
-    density_fig.tight_layout()
-    plt.subplots_adjust(wspace=0.1, hspace=0.1)
-    density_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600)
+    density_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600, bbox_inches="tight")
     plt.close(density_fig)
 
-    # history_ax.set_yscale("log")
-    for ax in history_axs.flatten():
-        ax.legend()
-        ax.grid()
-    history_fig.tight_layout()
+    history_axs[0, 0].legend()
     history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
     plt.close(history_fig)
 
