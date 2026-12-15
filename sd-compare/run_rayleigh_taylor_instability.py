@@ -76,7 +76,6 @@ def run_sd_simulation(t, *, ndofy, p, P_background=1.0, **solver_config):
 
 def map_grid(degrees, rtol):
     fig = plt.figure(figsize=(5.6, 9.6))
-    fig.suptitle(f"{rtol=}")
     density, trouble = fig.subfigures(1, 2, wspace=0)
     for pair, title in ((density, "Density"), (trouble, "Troubled cells")):
         pair.suptitle(title, y=0.945)
