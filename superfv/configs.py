@@ -31,7 +31,6 @@ def validate_literal_membership(value: Any, literal: Any, field_name: str) -> No
 @dataclass(frozen=True, slots=True)
 class SmoothExtremaDetectionParameters:
     use_SED: bool
-    clip_zero_tol: float = 1e-15
 
 
 @dataclass(frozen=True, slots=True)

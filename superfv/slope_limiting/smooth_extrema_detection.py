@@ -6,7 +6,6 @@ from superfv.axes import DIM_TO_AXIS
 from superfv.cuda_params import DEFAULT_THREADS_PER_BLOCK
 from superfv.tools.device_management import CUPY_AVAILABLE, ArrayLike
 from superfv.tools.slicing import crop, merge_slices
-from superfv.tools.stability import avoid0
 
 
 def central_difference(u: np.ndarray, out: np.ndarray, axis: int):
@@ -20,7 +19,6 @@ def _update_alpha_1d(
     u: np.ndarray,
     alpha: np.ndarray,
     dim: Literal["x", "y", "z"],
-    eps: float = 1e-15,
 ) -> Tuple[slice, ...]:
     """
     Compute the 1D smooth extrema detector for array `u` along dimension `dim`,
@@ -34,7 +32,6 @@ def _update_alpha_1d(
             the minimum with existing values. Has shape (nvars, nx, ny, nz).
         dim: Dimension along which to compute the smooth extrema detector. One of
             "x", "y", or "z".
-        eps: Small tolerance used to avoid dividing by zero.
 
     Returns:
         Slice objects indicating the modified regions in the output array.
@@ -46,10 +43,10 @@ def _update_alpha_1d(
     inner = crop(axis, (3, -3))
 
     # allocate arrays
-    du = np.empty_like(u)
-    dv = np.empty_like(u)
-    vl = np.empty_like(u)
-    vr = np.empty_like(u)
+    du = np.zeros_like(u)
+    dv = np.zeros_like(u)
+    vl = np.zeros_like(u)
+    vr = np.zeros_like(u)
     alpha_l = np.empty_like(u)
     alpha_r = np.empty_like(u)
     alpha_neighbors = np.empty_like(u)
@@ -57,7 +54,9 @@ def _update_alpha_1d(
     # compute derivatives
     central_difference(u, du, axis)
     central_difference(du, dv, axis)
-    dv[...] = avoid0(0.5 * dv, eps)
+    dv *= 0.5
+    zero_curvature = dv == 0
+    dv[zero_curvature] = 1.0  # Safe denominator until the zero-curvature override below.
 
     # left detector
     vl[crop(axis, (1, -1))] = du[crop(axis, (None, -2))] - du[crop(axis, (1, -1))]
@@ -70,6 +69,7 @@ def _update_alpha_1d(
     # combine left and right detectors
     np.minimum(alpha_l, alpha_r, out=alpha_neighbors)
     np.minimum(alpha_neighbors, 1.0, out=alpha_neighbors)
+    alpha_neighbors[zero_curvature] = 0.0
 
     # take min of neighbors and return
     left = crop(axis, (2, -4), ndim=4)
@@ -87,12 +87,11 @@ def compute_alpha(
     u: ArrayLike,
     alpha: ArrayLike,
     active_dims: Tuple[Literal["x", "y", "z"], ...],
-    eps: float = 1e-15,
 ) -> Tuple[slice, ...]:
     """
     Compute the smooth extrema detector for array `u` writing the result to `alpha`,
-    taking the minimum along all `active_dims`. Renders a single ghost cell layer
-    along each active dimension of the output array invalid.
+    taking the minimum along all `active_dims`. The outer three cells along each
+    active dimension are outside the valid stencil.
 
     Args:
         u: Array of data used to compute the smooth extrema detector. Has shape
@@ -101,19 +100,17 @@ def compute_alpha(
             `active_dims` is written. Has shape (nvars, nx, ny, nz).
         active_dims: Tuple of dimensions along which to compute the smooth extrema
             detector. Each dimension is one of "x", "y", or "z".
-        eps: Small tolerance used to avoid dividing by zero.
 
     Returns:
         Slice objects indicating the valid region of the output array `alpha`.
     """
     if CUPY_AVAILABLE and isinstance(u, cp.ndarray):
-        return compute_alpha_kernel_helper(u, alpha, eps)
+        return compute_alpha_kernel_helper(u, alpha)
 
     alpha[...] = 1.0
     valid_slices: List[Tuple[slice, ...]] = []
     for dim in active_dims:
-        valid = _update_alpha_1d(u, alpha, dim, eps)
-        valid_slices.append(valid)
+        valid_slices.append(_update_alpha_1d(u, alpha, dim))
     return merge_slices(*valid_slices)
 
 
@@ -126,7 +123,6 @@ if CUPY_AVAILABLE:
         void compute_alpha_kernel(
             const double* __restrict__ u,
             double* __restrict__ alpha,
-            const double eps,
             const int nvars,
             const int nx,
             const int ny,
@@ -214,15 +210,18 @@ if CUPY_AVAILABLE:
                         double dur = 0.5 * (u[j4] - u[j2]);
 
                         double dv = 0.25 * (dur - dul);
-                        double dv_safe = (fabs(dv) > eps ? dv : (dv >= 0 ? eps : -eps));
+                        if (dv == 0.0) {
+                            alpha_dim_i = 0.0;
+                            break;
+                        }
 
                         double dvl = dul - duc;
                         double alphal =
-                            -((dv_safe < 0) ? fmax(dvl, 0.0) : fmin(dvl, 0.0)) / dv_safe;
+                            -((dv < 0) ? fmax(dvl, 0.0) : fmin(dvl, 0.0)) / dv;
 
                         double dvr = dur - duc;
                         double alphar =
-                            ((dv_safe > 0) ? fmax(dvr, 0.0) : fmin(dvr, 0.0)) / dv_safe;
+                            ((dv > 0) ? fmax(dvr, 0.0) : fmin(dvr, 0.0)) / dv;
 
                         double alpha_dim_j = fmin(fmin(alphal, alphar), 1.0);
 
@@ -246,7 +245,6 @@ if CUPY_AVAILABLE:
     def compute_alpha_kernel_helper(
         u: cp.ndarray,
         alpha: cp.ndarray,
-        eps: float,
     ) -> Tuple[slice, ...]:
         if not u.flags.c_contiguous or not alpha.flags.c_contiguous:
             raise ValueError("u and alpha must be C-contiguous for the kernel.")
@@ -267,7 +265,6 @@ if CUPY_AVAILABLE:
             (
                 u,
                 alpha,
-                eps,
                 nvars,
                 nx,
                 ny,

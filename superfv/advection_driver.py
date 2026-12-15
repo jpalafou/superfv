@@ -173,7 +173,7 @@ def update_MUSCL_fluxes(
         raise ValueError("update_MUSCL_fluxes requires a MUSCL scheme.")
 
     if fv.muscl_params.SED_params.use_SED:
-        compute_alpha(_u_, _alpha_, active_dims, fv.muscl_params.SED_params.clip_zero_tol)
+        compute_alpha(_u_, _alpha_, active_dims)
 
     slope_dict: Dict[Literal["x", "y", "z"], ArrayLike] = {}
     if hancock_dt > 0.0:

@@ -207,7 +207,7 @@ def detect_troubled_cells(
 
     # Update smooth extrema
     if NAD_params.use_NAD and NAD_params.SED_params.use_SED:
-        compute_alpha(_qold_, _alpha_, active_dims, NAD_params.SED_params.clip_zero_tol)
+        compute_alpha(_qnew_, _alpha_, active_dims)
 
     # compute the locally scaled rtol if requested
     _rtol_ = compute_local_rtol(_wold_, idx, NAD_params, dt, mesh.hmax, hydro_params)

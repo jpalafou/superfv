@@ -621,7 +621,7 @@ def update_MUSCL_fluxes(
     _q_ = _u_ if fv.flux_recipe == "cons_lim_prim" else _w_
 
     if fv.muscl_params.SED_params.use_SED:
-        compute_alpha(_q_, _alpha_, active_dims, fv.muscl_params.SED_params.clip_zero_tol)
+        compute_alpha(_q_, _alpha_, active_dims)
 
     # Optional predictor step for MUSCL-Hancock scheme
     _predictor_q_ = np.array([])
@@ -683,7 +683,6 @@ def update_MUSCL_fluxes(
                 active_dims,
                 fv.muscl_params.MUSCL_limiter,
                 fv.muscl_params.SED_params.use_SED,
-                fv.muscl_params.SED_params.clip_zero_tol,
             )
 
         # Ensure faces are positive and primitive

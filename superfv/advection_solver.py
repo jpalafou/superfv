@@ -91,7 +91,6 @@ class AdvectionSolver(HydroSolver):
         flux_quadrature: FluxQuadrature = "transverse",
         # SED params
         use_SED: bool = True,
-        clip_zero_tol: float = 1e-15,
         # MUSCL params
         use_MUSCL: bool = False,
         MUSCL_limiter: MUSCL_SlopeLimiter = "moncen",
@@ -177,7 +176,6 @@ class AdvectionSolver(HydroSolver):
 
         Slope limiting parameters (smooth extrema detection):
             use_SED: If True, enable smooth extrema detection.
-            clip_zero_tol: Tolerance for clipping near-zero values in SED.
 
         Slope limiting parameters (MUSCL):
             use_MUSCL: If True, enable MUSCL scheme.
@@ -282,7 +280,6 @@ class AdvectionSolver(HydroSolver):
             lazy_primitive_mode="full",
             # SED params
             use_SED=use_SED,
-            clip_zero_tol=clip_zero_tol,
             # MUSCL params
             use_MUSCL=use_MUSCL,
             MUSCL_limiter=MUSCL_limiter,

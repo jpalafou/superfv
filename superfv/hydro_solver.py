@@ -146,7 +146,6 @@ class HydroSolver:
         lazy_primitive_mode: LazyPrimitiveMode = "full",
         # SED params
         use_SED: bool = True,
-        clip_zero_tol: float = 1e-15,
         # MUSCL params
         use_MUSCL: bool = False,
         MUSCL_limiter: MUSCL_SlopeLimiter = "moncen",
@@ -269,7 +268,6 @@ class HydroSolver:
 
         Slope limiting parameters (smooth extrema detection):
             use_SED: If True, enable smooth extrema detection.
-            clip_zero_tol: Tolerance for clipping near-zero values in SED.
 
         Slope limiting parameters (MUSCL):
             use_MUSCL: If True, enable MUSCL scheme.
@@ -474,7 +472,7 @@ class HydroSolver:
                     )
                 )
 
-        SED_params = SmoothExtremaDetectionParameters(use_SED, clip_zero_tol)
+        SED_params = SmoothExtremaDetectionParameters(use_SED)
         PAD_params = PhysicalAdmissibilityDetectionParameters(
             bool(updated_PAD_bounds), updated_PAD_bounds
         )

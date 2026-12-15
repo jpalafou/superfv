@@ -42,7 +42,6 @@ def test_pp2d_hancock_zero_timestep_limit(dims):
         use_MUSCL=True,
         MUSCL_limiter="pp2d",
         use_SED=False,
-        clip_zero_tol=0.1,
     )
     a, idx = sim.arrays, sim.idx
     u = np.random.default_rng(5).uniform(-0.01, 0.01, a["u"].shape)
