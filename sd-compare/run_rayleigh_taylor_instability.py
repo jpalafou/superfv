@@ -168,7 +168,9 @@ if __name__ == "__main__":
             plot_sd_2d_trouble_map(sd_ax, sd_sim, uniform=False, **trouble_config)
 
     densities = [ax.collections[0].get_array() for ax in density_axs.flat]
-    density_norm.autoscale([min(rho.min() for rho in densities), max(rho.max() for rho in densities)])
+    density_norm.autoscale(
+        [min(rho.min() for rho in densities), max(rho.max() for rho in densities)]
+    )
     map_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600, bbox_inches="tight")
     plt.close(map_fig)
 
