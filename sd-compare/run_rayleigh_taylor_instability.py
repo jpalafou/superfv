@@ -74,6 +74,25 @@ def run_sd_simulation(t, *, ndofy, p, P_background=1.0, **solver_config):
     return generic_run_sd_simulation(t, N=(nelemsy // 4, nelemsy), p=p, **solver_config)
 
 
+def map_grid(degrees, tolerances):
+    fig = plt.figure(figsize=(7.2, 8.4))
+    pairs = fig.subfigures(1, len(tolerances), wspace=0)
+    grids = []
+    for i, (rtol, pair) in enumerate(zip(tolerances, pairs)):
+        pair.suptitle(f"{rtol=}")
+        axs = pair.subplots(len(degrees), 2, sharex=True, sharey=True)
+        pair.subplots_adjust(left=0.12, right=0.88, bottom=0.05, top=0.91, wspace=0.08, hspace=0.05)
+        axs[0, 0].set_title("FV")
+        axs[0, 1].set_title("SD")
+        for ax, p in zip(axs[:, 0], degrees):
+            if i == 0:
+                ax.set_ylabel(rf"$p={p}$")
+            else:
+                ax.tick_params(labelleft=False)
+        grids.append(axs)
+    return fig, grids
+
+
 if __name__ == "__main__":
     t = 1.95
     N = 192 * 4
@@ -87,8 +106,9 @@ if __name__ == "__main__":
     output_dir = Path("out/rti")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    density_fig = plt.figure(figsize=(7.2, 8.4))
-    pairs = density_fig.subfigures(1, len(tolerances), wspace=0)
+    density_fig, density_axs = map_grid(degrees, tolerances)
+    trouble_fig, trouble_axs = map_grid(degrees, tolerances)
+    trouble_config = dict(cmap="binary", vmin=0, vmax=1)
     density_norm = plt.Normalize()
     density_config = dict(cmap="viridis", norm=density_norm)
     history_fig, history_axs = plt.subplots(
@@ -101,24 +121,15 @@ if __name__ == "__main__":
     )
     history_axs[0, 0].set_yscale("log")
 
-    for i, (rtol, pair) in enumerate(zip(tolerances, pairs)):
-        title = f"{rtol=}"
-        pair.suptitle(title)
-        axs = pair.subplots(len(degrees), 2, sharex=True, sharey=True)
-        pair.subplots_adjust(left=0.12, right=0.88, bottom=0.05, top=0.91, wspace=0.08, hspace=0.05)
-        axs[0, 0].set_title("FV")
-        axs[0, 1].set_title("SD")
-        history_axs[0, i].set_title(title)
+    for i, rtol in enumerate(tolerances):
+        history_axs[0, i].set_title(f"{rtol=}")
         history_axs[-1, i].set_xlabel(r"$t$")
 
         for row, p in enumerate(degrees):
-            fv_ax, sd_ax = axs[row]
+            fv_ax, sd_ax = density_axs[i][row]
             ax = history_axs[row, i]
             if i == 0:
-                fv_ax.set_ylabel(rf"$p={p}$")
                 ax.set_ylabel(rf"$p={p}$" + "\nLimiting fraction")
-            else:
-                fv_ax.tick_params(labelleft=False)
 
             fv_sim = run_fv_simulation(
                 t=t,
@@ -148,6 +159,11 @@ if __name__ == "__main__":
             plot_sd_fallback_history(ax, sd_sim, n_avg=100, label="SD")
             ax.grid()
 
+            # Plot trouble last because SD trouble detection mutates the simulation.
+            fv_ax, sd_ax = trouble_axs[i][row]
+            plot_fv_2d_trouble_map(fv_ax, fv_sim, **trouble_config)
+            plot_sd_2d_trouble_map(sd_ax, sd_sim, uniform=False, **trouble_config)
+
     density_norm.autoscale(
         [
             value
@@ -155,24 +171,10 @@ if __name__ == "__main__":
             for value in (ax.collections[0].get_array().min(), ax.collections[0].get_array().max())
         ]
     )
-    density_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600, bbox_inches="tight")
-    plt.close(density_fig)
+    for fig, name in ((density_fig, "compare"), (trouble_fig, "trouble")):
+        fig.savefig(output_dir / f"{name}{suffix}.png", dpi=600, bbox_inches="tight")
+        plt.close(fig)
 
     history_axs[0, 0].legend()
     history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
     plt.close(history_fig)
-
-    exit()
-
-    # Plot trouble last: the SD helper mutates the simulation and its diagnostics.
-    trouble_fig, trouble_axs = plt.subplots(2, 1, sharex=True, sharey=True, figsize=(2.4, 7))
-    trouble_config = dict(cmap="binary", vmin=0, vmax=1)
-    plot_fv_2d_trouble_map(trouble_axs[0], fv_sim, **trouble_config)
-    plot_sd_2d_trouble_map(trouble_axs[1], sd_sim, uniform=False, **trouble_config)
-    for ax, label in zip(trouble_axs, ("FV", "SD")):
-        ax.set_ylabel(label)
-    trouble_axs[1].set_xlabel(r"$x$")
-    trouble_axs[1].set_xlim(0, 0.25)
-    trouble_fig.tight_layout()
-    trouble_fig.savefig(output_dir / f"trouble{suffix}.png", dpi=600)
-    plt.close(trouble_fig)
