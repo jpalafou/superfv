@@ -47,7 +47,7 @@ def plot_mach_slice(ax, centers, fields, *, y_slice, t, v0, M_max, **style):
     weight = (y_slice - y[lower]) / (y[upper] - y[lower])
     slice_fields = [(1 - weight) * field[lower] + weight * field[upper] for field in fields]
     mach = compute_M(x, y_slice, slice_fields, t=t, v0=v0)
-    ax.plot(x, mach / M_max, linestyle="-", marker="o", ms=3, mfc="none", **style)
+    ax.plot(x, mach / M_max, linestyle="none", marker="o", ms=3, mfc="none", **style)
 
 
 if __name__ == "__main__":
@@ -101,7 +101,6 @@ if __name__ == "__main__":
         ax.set(title=rf"$M_{{\max}}={M_max:g}$", xlabel="$x$")
 
     axes[0].set(xlim=(0.0, 1.0), ylabel=r"$M/M_{\max}$")
-    fig.suptitle(rf"Gresho vortex at $t={t:g}$, $y={y_slice:g}$")
     fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncols=6)
     output_dir = Path("out/gresho")
     output_dir.mkdir(parents=True, exist_ok=True)
