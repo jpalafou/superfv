@@ -11,7 +11,7 @@ from superfv import ics as superfv_ics
 from superfv.tools.device_management import cp_array_to_numpy_array
 
 gamma = 5 / 3
-ndim = 2
+ndim = 1
 
 if ndim not in (1, 2):
     raise ValueError("ndim must be 1 or 2.")
