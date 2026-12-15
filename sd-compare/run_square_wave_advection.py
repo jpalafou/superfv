@@ -48,25 +48,13 @@ def uniform_sd_density(sd):
     return sd.transpose_to_fv(compute_A_from_B_full(rho_sp, weights, sd.ndim))[0]
 
 
-def uniform_sd_trouble(sd, faces):
-    """Return the fraction of each uniform cell covered by troubled SD subcells."""
-    flags, x, y = get_sd_trouble_array(sd)
-
-    def overlap_weights(edges):
-        left = np.maximum(faces[:-1, None], edges[:-1])
-        right = np.minimum(faces[1:, None], edges[1:])
-        return np.maximum(right - left, 0) / np.diff(faces)[:, None]
-
-    return overlap_weights(y) @ flags @ overlap_weights(x).T
-
-
-def map_grid(titles, degrees):
+def trouble_grid(titles, degrees):
     fig, axs = plt.subplots(
         len(degrees),
         len(titles),
         sharex=True,
         sharey=True,
-        figsize=(2.2 * len(titles) + 1, 4.9),
+        figsize=(2.2 * len(titles), 4.9),
         layout="compressed",
     )
     for ax, title in zip(axs[0], titles):
@@ -81,14 +69,18 @@ def map_grid(titles, degrees):
     return fig, axs
 
 
-def plot_mirrored(ax, faces, fv, sd, **kwargs):
-    """Compare the same physical left half of both solutions."""
-    mid = fv.shape[1] // 2
-    values = np.concatenate((fv[:, :mid], sd[:, :mid][:, ::-1]), axis=1)
-    mesh = ax.pcolormesh(faces, faces, values, **kwargs)
+def plot_trouble(ax, fv, sd):
+    """Mirror the left half of the SD grid while preserving native subcell widths."""
+    style = dict(cmap="binary", vmin=0, vmax=1)
+    flags, x, y = get_fv_trouble_array(fv)
+    mid = flags.shape[1] // 2
+    ax.pcolormesh(x[: mid + 1], y, flags[:, :mid], **style)
+
+    flags, x, y = get_sd_trouble_array(sd)
+    mid = flags.shape[1] // 2
+    ax.pcolormesh(1 - x[: mid + 1], y, flags[:, :mid], **style)
     ax.axvline(0.5, color="0.5", lw=0.6)
     ax.set_aspect("equal")
-    return mesh
 
 
 if __name__ == "__main__":
@@ -102,24 +94,27 @@ if __name__ == "__main__":
     output_dir = Path("out/square_wave")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    map_fig, map_axs = map_grid([*titles, "Unlimited"], degrees)
-    trouble_fig, trouble_axs = map_grid(titles, degrees)
-    density_norm = plt.Normalize()
-    extrema = []
     layout = dict(sharex=True, sharey=True, layout="constrained")
+    density_fig, density_axs = plt.subplots(
+        len(degrees), len(titles) + 1, **layout, figsize=(10, 5)
+    )
+    density_fig.suptitle(rf"Density at $y={centers[n // 2]}$")
+    for ax, title in zip(density_axs[0], [*titles, "Unlimited"]):
+        ax.set_title(title)
+    for ax, p in zip(density_axs[:, 0], degrees):
+        ax.set_ylabel(rf"$p={p}$" + "\n" + r"$\rho$")
+    for ax in density_axs[-1]:
+        ax.set_xlabel(r"$x$")
+    density_axs[0, 0].set_xlim(0, 1)
+    trouble_fig, trouble_axs = trouble_grid(titles, degrees)
+
     for row, p in enumerate(degrees):
         nelems = n // (p + 1)
         fv_run = partial(run_fv_simulation, t, nx=n, ny=n, p=p)
         sd_run = partial(
             run_sd_simulation, t, N=(nelems, nelems), p=p, cfl_coeff={3: 0.7, 7: 0.4}[p]
         )
-        density_fig, density_axs = plt.subplots(2, len(titles) + 1, **layout, figsize=(9, 4))
         history_fig, history_axs = plt.subplots(1, len(titles), **layout, figsize=(8, 4))
-        density_fig.suptitle(rf"Density at $y={centers[n // 2]}$, $p={p}$")
-        density_axs[0, 0].set_ylabel(r"FV $\rho$")
-        density_axs[1, 0].set_ylabel(r"SD $\rho$")
-        for ax in density_axs[1]:
-            ax.set_xlabel(r"$x$")
         history_axs[0].set_ylabel("Limiting fraction")
         history_axs[0].set_yscale("log")
 
@@ -127,13 +122,11 @@ if __name__ == "__main__":
             if rtol is None:
                 fv = fv_run(use_MOOD=False)
                 sd = sd_run(scheme="SD")
-                density_axs[0, i].set_title("Unlimited")
             else:
                 fv = fv_run(
                     use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol, MUSCL_limiter="pp2d"
                 )
                 sd = sd_run(NAD_cfl=True, atol=1e-12, tolerance=rtol, slope_limiter="pp2d")
-                density_axs[0, i].set_title(titles[i])
                 ax = history_axs[i]
                 ax.set_title(titles[i])
                 plot_fv_fallback_history(ax, fv, n_avg=100, label="FV")
@@ -143,38 +136,23 @@ if __name__ == "__main__":
                 ax.grid()
 
             irho = fv.params.variable_index_map("rho")
-            rho_fv = cp_array_to_numpy_array(fv.snapshot_history[-1].u[irho, :, :, 0]).T
-            rho_sd = uniform_sd_density(sd)
-            for ax, rho in zip(density_axs[:, i], (rho_fv, rho_sd)):
-                ax.plot(centers, rho[n // 2])
-                extrema.extend((rho.min(), rho.max()))
-            density_mesh = plot_mirrored(
-                map_axs[row, i], faces, rho_fv, rho_sd, cmap="viridis", norm=density_norm
-            )
+            rho_fv = fv.snapshot_history[-1].u[irho, :, n // 2, 0]
+            rho_sd = uniform_sd_density(sd)[n // 2]
+            ax = density_axs[row, i]
+            ax.plot(centers, cp_array_to_numpy_array(rho_fv), label="FV")
+            ax.plot(centers, rho_sd, "--", label="SD")
 
             # SD trouble detection mutates the solution and its history, so call it last.
             if rtol is not None:
-                flags, _, _ = get_fv_trouble_array(fv)
-                trouble_mesh = plot_mirrored(
-                    trouble_axs[row, i],
-                    faces,
-                    flags,
-                    uniform_sd_trouble(sd, faces),
-                    cmap="binary",
-                    vmin=0,
-                    vmax=1,
-                )
+                plot_trouble(trouble_axs[row, i], fv, sd)
 
         suffix = "" if p == 3 else f"_p{p}"
-        density_fig.savefig(output_dir / f"compare{suffix}.pdf")
         history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
-        plt.close(density_fig)
         plt.close(history_fig)
 
-    density_norm.autoscale(extrema)
-    map_fig.colorbar(density_mesh, ax=map_axs, label=r"$\rho$")
-    trouble_fig.colorbar(trouble_mesh, ax=trouble_axs, label="Troubled area fraction")
-    map_fig.savefig(output_dir / "compare.png", dpi=600)
+    density_axs[0, 0].legend()
+    density_fig.savefig(output_dir / "compare.pdf")
+    density_fig.savefig(output_dir / "compare.png", dpi=600)
     trouble_fig.savefig(output_dir / "trouble.png", dpi=600)
-    plt.close(map_fig)
+    plt.close(density_fig)
     plt.close(trouble_fig)
