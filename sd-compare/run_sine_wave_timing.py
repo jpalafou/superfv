@@ -18,11 +18,11 @@ rtol, atol = 0.0, 0.0
 routine_labels = {
     "compute_dt": "dt",
     "boundary_conditions": "BCs",
-    "stencil_sweep": "stencils",
-    "einsum": "einsums",
+    "stencil_sweep": "interpolation",
+    "einsum": "interpolation",
     "primitive_conservative": "prim/cons",
-    "physical_fluxes": "physical fluxes",
-    "interfaces": "interfaces",
+    "physical_fluxes": "interpolation",
+    "interfaces": "Riemann",
     "riemann_solver": "Riemann",
     "transpose": "transposes",
     "candidate_solution": "candidate solution",
@@ -127,8 +127,11 @@ def plot_timings(results, output_dir):
     breakdown.suptitle(f"Subroutine timings at NDOF={n}")
     # Older CSVs include physical fluxes and interface transfers in overhead.
     columns = next(iter(results.values()))[0].dtype.names
-    routines = [k for k in routine_labels if f"{k}_time_per_step" in columns]
-    labels = ["RK", *(routine_labels[k] for k in routines), "overhead"]
+    groups = {}
+    for name, label in routine_labels.items():
+        if f"{name}_time_per_step" in columns:
+            groups.setdefault(label, []).append(name)
+    labels = ["RK", *groups, "overhead"]
     colors = [*plt.get_cmap("tab20").colors[: len(labels) - 1], "0.85"]
     for panel, ((scheme, p), rows) in zip(panels.flat, results.items(), strict=True):
         title = f"{scheme}{p + 1}"
@@ -138,9 +141,12 @@ def plot_timings(results, output_dir):
 
         row = rows[-1]
         times = [row["RK_time_per_step"]]
-        times.extend(row[f"{name}_time_per_step"] for name in routines)
+        calls = [row["compute_dudt_ncalls_per_step"]]
+        for names in groups.values():
+            times.append(sum(row[f"{name}_time_per_step"] for name in names))
+            # Count solves, excluding separate interface copies in older runs.
+            calls.append(sum(row[f"{k}_ncalls_per_step"] for k in names if k != "interfaces"))
         times.append(row["total_time_per_step"] - sum(times))
-        calls = [row[f"{name}_ncalls_per_step"] for name in ("compute_dudt", *routines)]
         bars = panel.bar(range(len(labels)), times, color=colors)
         call_labels = [f"{c:g}" if c else "" for c in calls]
         panel.bar_label(bars, labels=call_labels + [""], fontsize=7, padding=2)
