@@ -129,7 +129,7 @@ def density_error_map(sim, solver):
 
 
 if __name__ == "__main__":
-    times = (1.0, 100.0)
+    times = (1.0, 25.0)
     solvers = ("fv", "sd")
     degrees = (3, 7)
     map_resolution = 128
