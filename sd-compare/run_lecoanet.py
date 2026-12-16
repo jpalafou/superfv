@@ -119,7 +119,7 @@ if __name__ == "__main__":
             scheme="SDFB" if use_mood else "SD",
             limiting_variables=[0, 1, 2, 3, 4, 5],  # Match FV, excluding derived temperature.
             cfl_coeff=0.7,
-            cfl_diffusion=0.05,
+            cfl_diffusion=0.07,
             NAD_cfl=cfl_nad,
             tolerance=rtol,
             atol=atol,
