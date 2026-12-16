@@ -73,10 +73,9 @@ def generate_muscl_runner(output_folder, **ic_config):
 
 def generate_fv_runner(output_folder, *, time_integrator="ssprk3", **ic_config):
     """Run superfv to a target time or sequence of checkpoint times."""
-    config = dict(use_MUSCL=False, **ic_config)
 
     def f(t, **solver_config):
-        return _run_superfv("fv", output_folder, t, time_integrator, config, solver_config)
+        return _run_superfv("fv", output_folder, t, time_integrator, ic_config, solver_config)
 
     return f
 

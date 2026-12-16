@@ -6,15 +6,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import spd.initial_conditions as spd_ics
-from common import (
-    generate_fv_runner,
-    generate_sd_runner,
-    get_fv_trouble_array,
-    get_sd_density_array,
-    get_sd_trouble_array,
-    plot_fv_fallback_history,
-    plot_sd_fallback_history,
-)
+from common import generate_fv_runner, generate_sd_runner, get_sd_density_array
 
 from superfv import ics
 from superfv.tools.device_management import cp_array_to_numpy_array
@@ -39,39 +31,13 @@ run_sd_simulation = generate_sd_runner(
 )
 
 
-def trouble_grid(titles, degrees):
-    fig, axs = plt.subplots(
-        len(degrees),
-        len(titles),
-        sharex=True,
-        sharey=True,
-        figsize=(2.2 * len(titles), 4.9),
-        layout="compressed",
-    )
-    for ax, title in zip(axs[0], titles):
-        ax.set_title(title, pad=18)
-        for x, method in ((0.25, "FV"), (0.75, "SD")):
-            ax.text(x, 1.02, method, transform=ax.transAxes, ha="center", fontsize=9)
-    for ax, p in zip(axs[:, 0], degrees):
-        ax.set_ylabel(rf"$p={p}$")
-    for ax in axs[-1]:
-        ax.set_xlabel(r"$x$")
-    axs[0, 0].set_xticks([0, 0.25, 0.5, 0.75, 1], ["0", "0.25", "0.5", "0.25", "0"])
-    return fig, axs
-
-
-def plot_trouble(ax, fv, sd):
-    """Mirror the left half of the SD grid while preserving native subcell widths."""
-    style = dict(cmap="binary", vmin=0, vmax=1)
-    flags, x, y = get_fv_trouble_array(fv)
-    mid = flags.shape[1] // 2
-    ax.pcolormesh(x[: mid + 1], y, flags[:, :mid], **style)
-
-    flags, x, y = get_sd_trouble_array(sd)
-    mid = flags.shape[1] // 2
-    ax.pcolormesh(1 - x[: mid + 1], y, flags[:, :mid], **style)
-    ax.axvline(0.5, color="0.5", lw=0.6)
-    ax.set_aspect("equal")
+def plot_density(ax, fv, sd, centers):
+    j = len(centers) // 2
+    irho = fv.params.variable_index_map("rho")
+    rho_fv = fv.snapshot_history[-1].u[irho, :, j, 0]
+    rho_sd, _, _ = get_sd_density_array(sd, uniform=True)
+    ax.plot(centers, cp_array_to_numpy_array(rho_fv), label="FV")
+    ax.plot(centers, rho_sd[j], "--", label="SD (projected)")
 
 
 if __name__ == "__main__":
@@ -82,23 +48,24 @@ if __name__ == "__main__":
     y_slice = centers[n // 2]
     degrees = (3, 7)
     tolerances = (1e-5, 1e-3, 1e-2)
-    titles = [f"{rtol=}" for rtol in tolerances]
+    titles = [f"{rtol=}" for rtol in tolerances] + ["Unlimited", "MUSCL + SSPRK3"]
     output_dir = Path("out/square_wave")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     layout = dict(sharex=True, sharey=True, layout="constrained")
-    density_fig, density_axs = plt.subplots(
-        len(degrees), len(titles) + 1, **layout, figsize=(10, 5)
-    )
+    density_fig, density_axs = plt.subplots(len(degrees), len(titles), **layout, figsize=(12, 5))
     density_fig.suptitle(rf"Density at $y={y_slice}$")
-    for ax, title in zip(density_axs[0], [*titles, "Unlimited"]):
+    for ax, title in zip(density_axs[0], titles):
         ax.set_title(title)
     for ax, p in zip(density_axs[:, 0], degrees):
         ax.set_ylabel(rf"$p={p}$" + "\n" + r"$\rho$")
     for ax in density_axs[-1]:
         ax.set_xlabel(r"$x$")
     density_axs[0, 0].set_xlim(0, 1)
-    trouble_fig, trouble_axs = trouble_grid(titles, degrees)
+
+    fv_muscl = run_fv_simulation(
+        t, nx=n, ny=n, p=1, use_MUSCL=True, use_SED=False, MUSCL_limiter="pp2d"
+    )
 
     for row, p in enumerate(degrees):
         nelems = n // (p + 1)
@@ -106,53 +73,20 @@ if __name__ == "__main__":
         sd_run = partial(
             run_sd_simulation, t, N=(nelems, nelems), p=p, cfl_coeff={3: 0.7, 7: 0.4}[p]
         )
-        history_fig, history_axs = plt.subplots(1, len(titles), **layout, figsize=(8, 4))
-        history_axs[0].set_ylabel("Limiting fraction")
-        history_axs[0].set_yscale("log")
 
-        for i, rtol in enumerate((*tolerances, None)):
-            if rtol is None:
-                fv = fv_run(use_MOOD=False)
-                sd = sd_run(scheme="SD")
-            else:
-                fv = fv_run(
-                    use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol, MUSCL_limiter="pp2d"
-                )
-                sd = sd_run(NAD_cfl=True, atol=1e-12, tolerance=rtol, slope_limiter="pp2d")
-                ax = history_axs[i]
-                ax.set_title(titles[i])
-                plot_fv_fallback_history(ax, fv, n_avg=100, label="FV")
-                plot_sd_fallback_history(ax, sd, n_avg=100, label="SD")
-                ax.set_xlabel(r"$t$")
-                ax.legend()
-                ax.grid()
+        for i, rtol in enumerate(tolerances):
+            fv = fv_run(
+                use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol, MUSCL_limiter="pp2d"
+            )
+            sd = sd_run(NAD_cfl=True, atol=1e-12, tolerance=rtol, slope_limiter="pp2d")
+            plot_density(density_axs[row, i], fv, sd, centers)
 
-            irho = fv.params.variable_index_map("rho")
-            rho_fv = fv.snapshot_history[-1].u[irho, :, n // 2, 0]
-            ax = density_axs[row, i]
-            ax.plot(centers, cp_array_to_numpy_array(rho_fv), label="FV")
-
-            rho, _, _ = get_sd_density_array(sd, uniform=True)
-            ax.plot(centers, rho[n // 2], "--", label="SD (projected)")
-
-            rho, x, y = get_sd_density_array(sd, uniform=False)
-            j = np.searchsorted(sd.dm.asnumpy(y), y_slice, side="right") - 1
-            x = sd.dm.asnumpy(x)
-            ax.plot((x[:-1] + x[1:]) / 2, sd.dm.asnumpy(rho[j]), ".", ms=3, label="SD (native)")
-
-            # SD trouble detection mutates the solution and its history, so call it last.
-            if rtol is not None:
-                plot_trouble(trouble_axs[row, i], fv, sd)
-
-        suffix = "" if p == 3 else f"_p{p}"
-        history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
-        plt.close(history_fig)
+        plot_density(density_axs[row, -2], fv_run(use_MOOD=False), sd_run(scheme="SD"), centers)
+        sd_muscl = sd_run(godunov=True, slope_limiter="pp2d")
+        plot_density(density_axs[row, -1], fv_muscl, sd_muscl, centers)
 
     density_fig.legend(
-        *density_axs[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=3
+        *density_axs[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=2
     )
     density_fig.savefig(output_dir / "compare.pdf")
-    density_fig.savefig(output_dir / "compare.png", dpi=600)
-    trouble_fig.savefig(output_dir / "trouble.png", dpi=600)
     plt.close(density_fig)
-    plt.close(trouble_fig)
