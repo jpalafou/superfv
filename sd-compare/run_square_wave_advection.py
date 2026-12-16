@@ -10,12 +10,11 @@ from common import (
     generate_fv_runner,
     generate_sd_runner,
     get_fv_trouble_array,
+    get_sd_density_array,
     get_sd_trouble_array,
     plot_fv_fallback_history,
     plot_sd_fallback_history,
 )
-from spd.numerics.polynomials import intfromsol_matrix
-from spd.numerics.transforms import compute_A_from_B_full
 
 from superfv import ics
 from superfv.tools.device_management import cp_array_to_numpy_array
@@ -38,14 +37,6 @@ run_sd_simulation = generate_sd_runner(
     BC=(periodic, periodic),
     use_cupy=True,
 )
-
-
-def uniform_sd_density(sd):
-    """Average the reconstructed SD density over uniform FV cells."""
-    faces = np.linspace(0, 1, sd.p + 2)
-    weights = intfromsol_matrix(sd.ho_scheme.sp["x"], faces)
-    rho_sp = sd.dm.asnumpy(sd.compute_sp_from_cv(sd.dm.W_cv[:1]))
-    return sd.transpose_to_fv(compute_A_from_B_full(rho_sp, weights, sd.ndim))[0]
 
 
 def trouble_grid(titles, degrees):
@@ -88,6 +79,7 @@ if __name__ == "__main__":
     n = 128
     faces = np.linspace(0, 1, n + 1)
     centers = (faces[1:] + faces[:-1]) / 2
+    y_slice = centers[n // 2]
     degrees = (3, 7)
     tolerances = (1e-5, 1e-3, 1e-2)
     titles = [f"{rtol=}" for rtol in tolerances]
@@ -98,7 +90,7 @@ if __name__ == "__main__":
     density_fig, density_axs = plt.subplots(
         len(degrees), len(titles) + 1, **layout, figsize=(10, 5)
     )
-    density_fig.suptitle(rf"Density at $y={centers[n // 2]}$")
+    density_fig.suptitle(rf"Density at $y={y_slice}$")
     for ax, title in zip(density_axs[0], [*titles, "Unlimited"]):
         ax.set_title(title)
     for ax, p in zip(density_axs[:, 0], degrees):
@@ -137,10 +129,16 @@ if __name__ == "__main__":
 
             irho = fv.params.variable_index_map("rho")
             rho_fv = fv.snapshot_history[-1].u[irho, :, n // 2, 0]
-            rho_sd = uniform_sd_density(sd)[n // 2]
             ax = density_axs[row, i]
             ax.plot(centers, cp_array_to_numpy_array(rho_fv), label="FV")
-            ax.plot(centers, rho_sd, "--", label="SD")
+
+            rho, _, _ = get_sd_density_array(sd, uniform=True)
+            ax.plot(centers, rho[n // 2], "--", label="SD (projected)")
+
+            rho, x, y = get_sd_density_array(sd, uniform=False)
+            j = np.searchsorted(sd.dm.asnumpy(y), y_slice, side="right") - 1
+            x = sd.dm.asnumpy(x)
+            ax.plot((x[:-1] + x[1:]) / 2, sd.dm.asnumpy(rho[j]), ".", ms=3, label="SD (native)")
 
             # SD trouble detection mutates the solution and its history, so call it last.
             if rtol is not None:
@@ -150,7 +148,9 @@ if __name__ == "__main__":
         history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
         plt.close(history_fig)
 
-    density_axs[0, 0].legend()
+    density_fig.legend(
+        *density_axs[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=3
+    )
     density_fig.savefig(output_dir / "compare.pdf")
     density_fig.savefig(output_dir / "compare.png", dpi=600)
     trouble_fig.savefig(output_dir / "trouble.png", dpi=600)
