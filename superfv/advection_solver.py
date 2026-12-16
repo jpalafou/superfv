@@ -123,6 +123,7 @@ class AdvectionSolver(HydroSolver):
         discard_after_writing: bool = True,
         overwrite: bool = False,
         bonus_snapshot_routine: Optional[Callable[[Snapshot], None]] = None,
+        restart_from: Optional[Union[str, Path]] = None,
     ):
         """
         Initialize the AdvectionSolver with the specified parameters.
@@ -232,6 +233,9 @@ class AdvectionSolver(HydroSolver):
             output_path: Optional path to save simulation outputs. If None, no outputs are saved.
             discard_after_writing: If True, discard arrays after writing to disk to save memory.
             overwrite: If True, overwrite existing output directory if it exists.
+            restart_from: Path to a snapshot pickle with an adjacent output_times.txt.
+                Reuse the original grid, variable order and physics. To append snapshots,
+                restart from the latest snapshot in output_path. Step history starts fresh.
             bonus_snapshot_routine: Optional callable function that takes a `Snapshot` object and
                 performs additional operations on it after a snapshot is taken. If None, no
                 additional operations are performed.
@@ -314,6 +318,7 @@ class AdvectionSolver(HydroSolver):
             output_path=output_path,
             discard_after_writing=discard_after_writing,
             overwrite=overwrite,
+            restart_from=restart_from,
             bonus_snapshot_routine=bonus_snapshot_routine,
         )
 

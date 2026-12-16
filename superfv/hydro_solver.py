@@ -182,6 +182,7 @@ class HydroSolver:
         overwrite: bool = False,
         bonus_snapshot_routine: Optional[Callable[[Snapshot], None]] = None,
         scale_by_cfl: bool = False,
+        restart_from: Optional[Union[str, Path]] = None,
     ):
         """
         Initialize the HydroSolver with the specified parameters.
@@ -334,6 +335,9 @@ class HydroSolver:
             output_path: Optional path to save simulation outputs. If None, no outputs are saved.
             discard_after_writing: If True, discard arrays after writing to disk to save memory.
             overwrite: If True, overwrite existing output directory if it exists.
+            restart_from: Path to a snapshot pickle with an adjacent output_times.txt.
+                Reuse the original grid, variable order and physics. To append snapshots,
+                restart from the latest snapshot in output_path. Step history starts fresh.
             bonus_snapshot_routine: Optional callable function that takes a `Snapshot` object and
                 performs additional operations on it after a snapshot is taken. If None, no
                 additional operations are performed.
@@ -563,13 +567,14 @@ class HydroSolver:
         self._enable_ic_bc_or_none_if_inactive()
         self._build_mesh()  # defines self.mesh
         self._init_cupy(cupy, CUPY_AVAILABLE)  # defines self.xp
+        self._init_step_and_snapshot_histories()
+        self._init_state(restart_from)
         self._allocate_arrays()
-        self._init_time()  # defines self.t and self.t_wall_start
-        self._init_step_and_snapshot_histories()  # self.step_history, self.snapshot_history
         self._reset_substep_summary()  # defines self.substep_summary
         self._reset_step_summary()  # defines self.step_summary
-        self._prepare_output_directory(overwrite)
-        self._summarize_step(take_snapshot=True)
+        if not self.snapshot_history:
+            self._prepare_output_directory(overwrite)
+        self._summarize_step(take_snapshot=not self.snapshot_history)
 
     def _configure_PAD_bounds(
         self,
@@ -749,6 +754,30 @@ class HydroSolver:
 
         return u0
 
+    def _init_state(self, restart_from: Optional[Union[str, Path]]):
+        self.t_wall_start = np.nan
+        if restart_from is None:
+            self.t = 0.0
+            u = self._compute_ic_array()
+        else:
+            path = Path(restart_from)
+            with open(path.parent / "output_times.txt") as f:
+                times = dict(line.split(",") for line in f)
+            if path.name not in times:
+                raise ValueError(f"No snapshot time found for '{path}'.")
+            self.t = float(times[path.name])
+            if self.params.output_path == path.parent:
+                if path.name != next(reversed(times)):
+                    raise ValueError("Can only append from the latest snapshot.")
+                for name, t in times.items():
+                    self.snapshot_history.append(Snapshot(float(t), path=path.parent / name))
+            with open(path, "rb") as f:
+                u = pickle.load(f).u
+            shape = (self.params.variable_index_map.nvars, *self.mesh.shape)
+            if u.shape != shape:
+                raise ValueError(f"Expected snapshot shape {shape}, got {u.shape}.")
+        self.arrays.add("u", u)
+
     def _allocate_arrays(self):
         params = self.params
         nvars = params.variable_index_map.nvars
@@ -762,8 +791,7 @@ class HydroSolver:
 
         interior = get_interior_view(active_dims, nghost)
 
-        # define basic conservative/primitive state arrays
-        arrays.add("u", self._compute_ic_array())
+        # define primitive state and workspace arrays
         arrays.add("w", self.xp.empty((nvars, nx, ny, nz)))
         arrays.add("source", self.xp.zeros((nvars, nx, ny, nz)))
         arrays.add("dudt", self.xp.empty((nvars, nx, ny, nz)))
@@ -824,10 +852,6 @@ class HydroSolver:
             arrays.add("_cascade_idx_", self.xp.zeros((1, _nx_, _ny_, _nz_), dtype=np.int32))
             arrays.add("troubles_log", self.xp.zeros((1, nx, ny, nz)))
             arrays.add("cascade_idx_log", self.xp.zeros((1, nx, ny, nz)))
-
-    def _init_time(self):
-        self.t = 0.0
-        self.t_wall_start = np.nan
 
     def _init_step_and_snapshot_histories(self):
         self.step_history = StepHistory([])
@@ -938,9 +962,9 @@ class HydroSolver:
                 if len(self.step_history) > 1:
                     print()  # for better separation of snapshot logs in the terminal
 
+                snapshot.dump(params.discard_after_writing)
                 with open(snapshot.path.parent / "output_times.txt", "a") as f:
                     f.write(f"{snapshot.path.name},{snapshot.t}\n")
-                snapshot.dump(params.discard_after_writing)
 
             self.snapshot_history.append(snapshot)
 
@@ -987,6 +1011,7 @@ class HydroSolver:
 
         u = self.arrays["u"]
 
+        step_summary.t_sim = self.t
         step_summary.t_wall = time.time() - self.t_wall_start
         step_summary.rho_min = self.xp.min(u[idx("rho")]).item()
         step_summary.rho_max = self.xp.max(u[idx("rho")]).item()
@@ -1335,7 +1360,6 @@ class HydroSolver:
 
         # Update some step summary entries
         self.step_summary.dt = dt
-        self.step_summary.t_sim = self.t
 
     def _finish_run(self):
         output_path = self.params.output_path
@@ -1458,8 +1482,8 @@ class HydroSolver:
             target_times = list(t)
         tstop = target_times[-1]
 
-        if any(targets < 0 for targets in target_times):
-            raise ValueError("Target times must be non-negative.")
+        if target_times[0] < self.t:
+            raise ValueError("Target times cannot precede the current simulation time.")
 
         while target_times:
             self._open_step()

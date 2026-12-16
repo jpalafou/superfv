@@ -43,6 +43,29 @@ def _mark_as_main_module(monkeypatch, *funcs):
         monkeypatch.setattr(sys.modules["__main__"], func.__name__, func, raising=False)
 
 
+@pytest.mark.parametrize("in_place", [False, True])
+def test_restart_from_snapshot(tmp_path, in_place):
+    config = dict(ic=partial(ics.square, vx=1), nx=64, p=1, use_MUSCL=True)
+    targets = [0.001, 0.05]
+    reference = HydroSolver(**config)
+    reference.run(targets)
+
+    interrupted = HydroSolver(**config, output_path=tmp_path / "original")
+    with pytest.raises(RuntimeError, match="Maximum number of steps"):
+        interrupted.run(targets, max_steps=1)
+
+    path = tmp_path / ("original" if in_place else "resumed")
+    snapshot = tmp_path / "original" / "output_000001.pkl"
+    resumed = HydroSolver(**config, restart_from=snapshot, output_path=path)
+    assert resumed.t == targets[0]
+    resumed.run(targets[1])
+    output = HydroSolverOutput(path)
+    expected = [0.0, *targets] if in_place else targets
+    assert [s.t for s in output.snapshot_history] == expected
+    np.testing.assert_array_equal(output.snapshot_history[-2].u, reference.snapshot_history[1].u)
+    np.testing.assert_array_equal(output.snapshot_history[-1].u, reference.arrays["u"])
+
+
 def test_fail_when_output_exists():
     f0 = partial(ics.square, vx=1)
     _ = HydroSolver(ic=f0, p=1, nx=64, use_MUSCL=True, output_path=OUTPUT_PATH)

@@ -23,9 +23,8 @@ class Snapshot:
     path: Optional[Path] = None
 
     def __post_init__(self):
-        if self.path is not None:
-            if self.path.exists():
-                raise FileExistsError(f"Snapshot path {self.path} already exists.")
+        if self.data is not None and self.path is not None and self.path.exists():
+            raise FileExistsError(f"Snapshot path {self.path} already exists.")
 
     def load(self):
         if self.path is None:
@@ -45,8 +44,10 @@ class Snapshot:
             raise ValueError("Cannot dump snapshot: no path specified.")
         if self.data is None:
             raise ValueError("Cannot dump snapshot: no data to dump.")
-        with open(self.path, "wb") as f:
+        tmp = self.path.with_suffix(".tmp")
+        with open(tmp, "wb") as f:
             pickle.dump(self.data, f)
+        tmp.replace(self.path)
 
         if clear:
             self.clear(verbose=False)
