@@ -1,4 +1,4 @@
-import shutil
+import gc
 import warnings
 from dataclasses import replace
 
@@ -20,21 +20,6 @@ if CUPY_AVAILABLE:
     import cupy as cp
 
 
-def _load_fv_output(path):
-    try:
-        sim = HydroSolverOutput(path)
-        if any(getattr(sim, name) is None for name in ("mesh", "step_history", "snapshot_history")):
-            raise ValueError(f"Incomplete superfv output at '{path}'.")
-    except Exception:
-        if path.exists():
-            print(f"Removing bad superfv output at '{path}'")
-            shutil.rmtree(path)
-        print(f"Running superfv simulation with output path '{path}'")
-        return None
-    print(f"Loaded superfv output from '{path}'")
-    return sim
-
-
 def _get_path(solver, output_folder, t, **solver_config):
     if solver not in ("muscl_hancock", "fv", "sd"):
         raise ValueError(f"Invalid {solver=}.")
@@ -43,86 +28,90 @@ def _get_path(solver, output_folder, t, **solver_config):
     )
 
 
-def generate_muscl_runner(output_folder, **ic_config):
-    """
-    Returns a runner (read-only without CuPy) for superfv MUSCL-Hancock with a given:
-        - output_folder
-        - **ic_config
-    """
+def _target_times(t):
+    if not isinstance(t, (tuple, list)):
+        return [t]
+    if not t or sorted(set(t)) != list(t):
+        raise ValueError("Target times must be nonempty and strictly increasing.")
+    return t
 
-    def f(t, **solver_config):
-        path = _get_path("muscl_hancock", output_folder, t, **solver_config)
 
-        sim = _load_fv_output(path)
-        if sim is not None:
+def _run_superfv(solver, output_folder, t, time_integrator, config, solver_config):
+    targets = _target_times(t)
+    path = _get_path(solver, output_folder, targets[-1], **solver_config)
+    if (path / "snapshot_history.pkl").exists():
+        sim = HydroSolverOutput(path)
+        if sim.snapshot_history and sim.snapshot_history[-1].t == targets[-1]:
+            print(f"Loaded superfv output from '{path}'")
             return sim
 
-        sim = HydroSolver(p=1, use_MUSCL=True, **ic_config, **solver_config, output_path=path)
-        sim.run(t, "muscl_hancock")
-        print("Finished MUSCL-Hancock simulation!\n")
-        return sim
+    restart_from = max(path.glob("output_*.pkl"), default=None)
+    if restart_from is not None:
+        print(f"Restarting superfv from '{restart_from}'")
+    if CUPY_AVAILABLE:
+        gc.collect()
+    sim = HydroSolver(**config, **solver_config, output_path=path, restart_from=restart_from)
+    remaining = [target for target in targets if target > sim.t]
+    if remaining:
+        sim.run(remaining, time_integrator)
+    return sim
+
+
+def generate_muscl_runner(output_folder, **ic_config):
+    """Run MUSCL-Hancock to a target time or sequence of checkpoint times."""
+    config = dict(p=1, use_MUSCL=True, **ic_config)
+
+    def f(t, **solver_config):
+        return _run_superfv(
+            "muscl_hancock", output_folder, t, "muscl_hancock", config, solver_config
+        )
 
     return f
 
 
 def generate_fv_runner(output_folder, *, time_integrator="ssprk3", **ic_config):
-    """
-    Returns a runner (read-only without CuPy) for superfv with a given:
-        - output_folder
-        - **ic_config
-    """
+    """Run superfv to a target time or sequence of checkpoint times."""
+    config = dict(use_MUSCL=False, **ic_config)
 
     def f(t, **solver_config):
-        path = _get_path("fv", output_folder, t, **solver_config)
-
-        sim = _load_fv_output(path)
-        if sim is not None:
-            return sim
-
-        sim = HydroSolver(use_MUSCL=False, **ic_config, **solver_config, output_path=path)
-        sim.run(t, time_integrator)
-        print("Finished superfv simulation!\n")
-        return sim
+        return _run_superfv("fv", output_folder, t, time_integrator, config, solver_config)
 
     return f
 
 
-def generate_sd_runner(output_folder, *, time_integrator="rk3", **ic_config):
-    """
-    Returns a runner (read-only without CuPy) for spd with a given:
-        - output_folder
-        - **ic_config
-    """
+def generate_sd_runner(
+    output_folder, *, time_integrator="rk3", bonus_snapshot_routine=None, **ic_config
+):
+    """Run spd to a target time or sequence of checkpoint times."""
+
+    def output(sim):
+        sim.output()
+        if bonus_snapshot_routine is not None:
+            bonus_snapshot_routine(sim)
 
     def f(t, **solver_config):
-        path = _get_path("sd", output_folder, t, **solver_config)
+        targets = _target_times(t)
+        path = _get_path("sd", output_folder, targets[-1], **solver_config)
 
         config = {**ic_config, **solver_config}
         if not CUPY_AVAILABLE:
             config["use_cupy"] = False
+        else:
+            gc.collect()
         sim = SPD_Simulator(time_integrator=time_integrator, **config, folder=str(path))
 
-        try:
+        if (path / "outputs.out").exists():
             sim.load_output()
-        except Exception:
-            if path.exists():
-                print(f"Removing bad spd output at '{path}'")
-                shutil.rmtree(path)
-            print(f"Running spd simulation with output path '{path}'")
+            print(f"Loaded spd output at t={sim.time} from '{path}'")
         else:
-            print(f"Loaded spd output from '{path}'")
-            return sim
+            output(sim)
 
-        try:
-            sim.output()
-            sim.perform_time_evolution(t)
-            sim.output()
-        except BaseException:
-            if path.exists():
-                print(f"Removing failed spd output at '{path}'")
-                shutil.rmtree(path)
-            raise
-        print("Finished spd simulation!\n")
+        for target in targets:
+            if sim.time < target:
+                sim.perform_time_evolution(target)
+                if not np.isclose(sim.time, target, rtol=0, atol=1e-14):
+                    raise RuntimeError(f"SPD stopped at t={sim.time}, expected {target}.")
+                output(sim)
         return sim
 
     return f

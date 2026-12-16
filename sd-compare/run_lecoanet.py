@@ -9,15 +9,14 @@ import spd.initial_conditions as spd_ics
 from common import generate_fv_runner, generate_muscl_runner, generate_sd_runner
 
 from superfv import ics as superfv_ics
-from superfv.tools.device_management import cp_array_to_numpy_array
 
 base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/lecoanet")
 dataset_path = base_output_path.parent / "Lecoanet_dataset"
 
 
-def fv_dye(sim):
-    dye = sim.snapshot_history[-1].w[sim.params.variable_index_map("dye"), :, :, 0]
-    return cp_array_to_numpy_array(dye).T
+def fv_dye(snapshot):
+    # Dye is the only passive scalar, after the five hydro variables.
+    return snapshot.w[5, :, :, 0].T
 
 
 def sd_dye(sim):
@@ -26,13 +25,30 @@ def sd_dye(sim):
     return sim.dm.asnumpy(sim.transpose_to_fv(sim.regular_mesh(dye))[0])
 
 
-def plot_dye(ax, dye, title):
-    ax.imshow(dye, origin="lower", extent=(0, 1, 0, 2), vmin=0, vmax=1)
-    ax.set(title=title, ylim=(0, 1))
+def plot_dye(ax, dye, title, ylim=(0, 1)):
+    im = ax.imshow(dye, origin="lower", extent=(0, 1, 0, 2), vmin=0, vmax=1)
+    ax.set(title=title, ylim=ylim)
+    return im
+
+
+def save_dye(dye, folder, t):
+    fig, ax = plt.subplots(figsize=(3, 5), layout="constrained")
+    im = plot_dye(ax, dye, f"Dye, $t={t:g}$", ylim=(0, 2))
+    fig.colorbar(im, ax=ax)
+    fig.savefig(folder / f"t={t:g}.png", dpi=100)
+    plt.close(fig)
+
+
+def save_fv_dye(snapshot):
+    save_dye(fv_dye(snapshot), snapshot.path.parent, snapshot.t)
+
+
+def save_sd_dye(sim):
+    save_dye(sd_dye(sim), Path(sim.folder), sim.time)
 
 
 if __name__ == "__main__":
-    t = 4.0
+    target_times = [2.0, 4.0, 6.0]
     n = 2048
     nref = 4096
     log10_Re = 5
@@ -52,6 +68,7 @@ if __name__ == "__main__":
         Chi=nu,
         ylims=(0, 2),
         cupy=True,
+        bonus_snapshot_routine=save_fv_dye,
     )
     run_muscl_hancock_simulation = generate_muscl_runner(output_path, **superfv_config)
     run_fv_simulation = generate_fv_runner(
@@ -59,6 +76,7 @@ if __name__ == "__main__":
     )
     run_sd_simulation = generate_sd_runner(
         output_path,
+        bonus_snapshot_routine=save_sd_dye,
         init_fct=spd_ics.KH_instability(density_jump=density_ratio - 1),
         passives=["dye"],
         gamma=gamma,
@@ -68,27 +86,31 @@ if __name__ == "__main__":
         chi=nu,
         ylim=(0, 2),
         BC=(("periodic", "periodic"), ("periodic", "periodic")),
-        limiting_variables=[0, 4, 5],
         use_cupy=True,
     )
 
     fig, axs = plt.subplots(2, 3, sharex=True, sharey=True, figsize=(12, 8), layout="constrained")
-    reference = dataset_path / f"{log10_Re}_{nref}_{density_ratio}_{t:g}.h5"
+    reference = dataset_path / f"{log10_Re}_{nref}_{density_ratio}_{target_times[-1]:g}.h5"
     with h5py.File(reference, "r") as f:
         plot_dye(axs[0, 0], f["tasks/c"][0].T, f"Dedalus (N={nref})")
 
     grid = dict(nx=n, ny=2 * n, MUSCL_limiter="pp2d")
-    plot_dye(axs[1, 0], fv_dye(run_muscl_hancock_simulation(t, **grid)), "MUSCL-Hancock")
+    muscl = run_muscl_hancock_simulation(target_times, **grid)
+    plot_dye(axs[1, 0], fv_dye(muscl.snapshot_history[-1]), "MUSCL-Hancock")
+    del muscl
     for col, p in enumerate((3, 7), start=1):
-        fv = run_fv_simulation(t, p=p, scale_by_cfl=cfl_nad, atol=atol, rtol=rtol, **grid)
-        plot_dye(axs[0, col], fv_dye(fv), f"FV{p + 1}")
+        fv = run_fv_simulation(
+            target_times, p=p, scale_by_cfl=cfl_nad, atol=atol, rtol=rtol, **grid
+        )
+        plot_dye(axs[0, col], fv_dye(fv.snapshot_history[-1]), f"FV{p + 1}")
         del fv
 
         nelems = n // (p + 1)
         sd = run_sd_simulation(
-            t,
+            target_times,
             N=(nelems, 2 * nelems),
             p=p,
+            limiting_variables=[0, 1, 2, 3, 4, 5],  # Match FV, excluding derived temperature.
             cfl_coeff={3: 0.7, 7: 0.4}[p],
             NAD_cfl=cfl_nad,
             tolerance=rtol,
@@ -100,5 +122,5 @@ if __name__ == "__main__":
 
     output_dir = Path("out/lecoanet")
     output_dir.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_dir / f"t={t:g}.png", dpi=300)
+    fig.savefig(output_dir / "compare.png", dpi=300)
     plt.close(fig)
