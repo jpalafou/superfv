@@ -183,7 +183,7 @@ def run_timings(csv_path):
 
 
 if __name__ == "__main__":
-    output_dir = Path("/scratch/gpfs/jp7427/FVvsSD/timing")
+    output_dir = Path("out/timing")
     output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = output_dir / "timing_results.csv"
     if not csv_path.exists():
