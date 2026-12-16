@@ -50,6 +50,7 @@ def save_sd_dye(sim):
 if __name__ == "__main__":
     target_times = [2.0, 4.0, 6.0]
     n = 2048
+    p = 3
     nref = 4096
     log10_Re = 5
     density_ratio = 2
@@ -71,9 +72,7 @@ if __name__ == "__main__":
         bonus_snapshot_routine=save_fv_dye,
     )
     run_muscl_hancock_simulation = generate_muscl_runner(output_path, **superfv_config)
-    run_fv_simulation = generate_fv_runner(
-        output_path, use_MOOD=True, positivity_guard=False, **superfv_config
-    )
+    run_fv_simulation = generate_fv_runner(output_path, positivity_guard=False, **superfv_config)
     run_sd_simulation = generate_sd_runner(
         output_path,
         bonus_snapshot_routine=save_sd_dye,
@@ -98,26 +97,35 @@ if __name__ == "__main__":
     muscl = run_muscl_hancock_simulation(target_times, **grid)
     plot_dye(axs[1, 0], fv_dye(muscl.snapshot_history[-1]), "MUSCL-Hancock")
     del muscl
-    for col, p in enumerate((3, 7), start=1):
+    nelems = n // (p + 1)
+    for col, use_mood in enumerate((False, True), start=1):
+        label = "single-rev MOOD" if use_mood else "unlimited"
         fv = run_fv_simulation(
-            target_times, p=p, scale_by_cfl=cfl_nad, atol=atol, rtol=rtol, **grid
+            target_times,
+            p=p,
+            use_MOOD=use_mood,
+            scale_by_cfl=cfl_nad,
+            atol=atol,
+            rtol=rtol,
+            **grid,
         )
-        plot_dye(axs[0, col], fv_dye(fv.snapshot_history[-1]), f"FV{p + 1}")
+        plot_dye(axs[0, col], fv_dye(fv.snapshot_history[-1]), f"FV{p + 1} ({label})")
         del fv
 
-        nelems = n // (p + 1)
         sd = run_sd_simulation(
             target_times,
             N=(nelems, 2 * nelems),
             p=p,
+            scheme="SDFB" if use_mood else "SD",
             limiting_variables=[0, 1, 2, 3, 4, 5],  # Match FV, excluding derived temperature.
-            cfl_coeff={3: 0.7, 7: 0.4}[p],
+            cfl_coeff=0.7,
+            cfl_diffusion=0.05,
             NAD_cfl=cfl_nad,
             tolerance=rtol,
             atol=atol,
             slope_limiter="pp2d",
         )
-        plot_dye(axs[1, col], sd_dye(sd), f"SD{p + 1}")
+        plot_dye(axs[1, col], sd_dye(sd), f"SD{p + 1} ({label})")
         del sd
 
     output_dir = Path("out/lecoanet")
