@@ -6,10 +6,14 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import spd.initial_conditions as spd_ics
-from common import generate_fv_runner, generate_muscl_runner, generate_sd_runner
+from common import (
+    generate_fv_runner,
+    generate_muscl_runner,
+    generate_sd_runner,
+    uniform_sd_subcell_averages,
+)
 
 from superfv import ics as superfv_ics
-from superfv.tools.device_management import cp_array_to_numpy_array
 
 gamma = 5 / 3
 base_output_path = Path("/scratch/gpfs/jp7427/FVvsSD/gresho")
@@ -26,28 +30,20 @@ def compute_M(x, y, fields, *, t, v0):
 
 
 def fv_mach_data(sim):
-    centers = tuple(map(cp_array_to_numpy_array, sim.mesh.centers[:2]))
     idx = sim.params.variable_index_map
     w = sim.snapshot_history[-1].w
-    return centers, [w[idx(name), :, :, 0].T for name in ("rho", "vx", "vy", "P")]
+    return [w[idx(name), :, :, 0].T for name in ("rho", "vx", "vy", "P")]
 
 
 def sd_mach_data(sim):
-    ngh = sim.Nghc
-    centers = tuple(sim.dm.asnumpy(sim.centers[dim][ngh:-ngh]) for dim in ("x", "y"))
-    w = sim.dm.asnumpy(sim.transpose_to_fv(sim.dm.W_cv))
-    return centers, [w[i] for i in (sim._d_, sim._vx_, sim._vy_, sim._p_)]
+    w = uniform_sd_subcell_averages(sim, sim.dm.W_cv)
+    return [w[i] for i in (sim._d_, sim._vx_, sim._vy_, sim._p_)]
 
 
-def plot_mach_slice(ax, centers, fields, *, y_slice, t, v0, M_max, **style):
-    """Interpolate primitive fields to a horizontal slice before computing Mach number."""
-    x, y = centers
-    upper = np.searchsorted(y, y_slice)
-    lower = upper - 1
-    weight = (y_slice - y[lower]) / (y[upper] - y[lower])
-    slice_fields = [(1 - weight) * field[lower] + weight * field[upper] for field in fields]
-    mach = compute_M(x, y_slice, slice_fields, t=t, v0=v0)
-    ax.plot(x, mach / M_max, linestyle="none", marker="o", ms=3, mfc="none", **style)
+def plot_mach_slice(ax, fields, *, centers, t, v0, M_max, **style):
+    j = len(centers) // 2
+    mach = compute_M(centers, centers[j], [field[j] for field in fields], t=t, v0=v0)
+    ax.plot(centers, mach / M_max, linestyle="none", marker="o", ms=3, mfc="none", **style)
 
 
 if __name__ == "__main__":
@@ -55,7 +51,8 @@ if __name__ == "__main__":
     n = 96
     v0 = 5.0
     mach_numbers = (0.1, 0.01, 0.001)
-    y_slice = 0.5
+    centers = (np.arange(n) + 0.5) / n
+    y_slice = centers[n // 2]
     x_exact = np.linspace(0.0, 1.0, 1001)
     exact_coords = np.stack(((x_exact - v0 * t) % 1.0, np.full_like(x_exact, y_slice)))
     fig, axes = plt.subplots(1, 3, sharex=True, sharey=True, figsize=(11, 4), layout="constrained")
@@ -81,10 +78,10 @@ if __name__ == "__main__":
         exact_mach = compute_M(x_exact, y_slice, exact_fields, t=t, v0=v0)
         ax.plot(x_exact, exact_mach / M_max, color="black", label="Analytical")
 
-        slice_config = dict(y_slice=y_slice, t=t, v0=v0, M_max=M_max)
+        slice_config = dict(centers=centers, t=t, v0=v0, M_max=M_max)
         muscl = run_muscl_hancock_simulation(t, nx=n, ny=n, MUSCL_limiter="pp2d")
         plot_mach_slice(
-            ax, *fv_mach_data(muscl), **slice_config, color="gray", label="MUSCL-Hancock"
+            ax, fv_mach_data(muscl), **slice_config, color="gray", label="MUSCL-Hancock"
         )
         for p in (3, 7):
             fv = run_fv_simulation(t, nx=n, ny=n, p=p, use_MOOD=False)
@@ -96,8 +93,8 @@ if __name__ == "__main__":
                 scheme="SD",
                 cfl_coeff={3: 0.7, 7: 0.4}[p],
             )
-            plot_mach_slice(ax, *fv_mach_data(fv), **slice_config, label=f"FV{p + 1}")
-            plot_mach_slice(ax, *sd_mach_data(sd), **slice_config, label=f"SD{p + 1}")
+            plot_mach_slice(ax, fv_mach_data(fv), **slice_config, label=f"FV{p + 1}")
+            plot_mach_slice(ax, sd_mach_data(sd), **slice_config, label=f"SD{p + 1}")
         ax.set(title=rf"$M_{{\max}}={M_max:g}$", xlabel="$x$")
 
     axes[0].set(xlim=(0.0, 1.0), ylabel=r"$M/M_{\max}$")

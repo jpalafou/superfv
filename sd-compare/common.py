@@ -3,6 +3,8 @@ import warnings
 from dataclasses import replace
 
 import numpy as np
+from spd.numerics.polynomials import intfromsol_matrix
+from spd.numerics.transforms import compute_A_from_B_full_fv
 from spd.sdfb_simulator import SPD_Simulator
 
 from superfv import HydroSolver, HydroSolverOutput
@@ -128,19 +130,25 @@ def plot_fv_2d_density_map(ax, sim, i=-1, **kwargs):
     ax.set_aspect("equal")
 
 
+def uniform_sd_subcell_averages(sim, fields_cv):
+    """Project native SD subcell averages onto uniform subcells in FV layout."""
+    faces = np.linspace(0, 1, sim.p + 2)
+    weights = intfromsol_matrix(sim.ho_scheme.sp["x"], faces)
+    fields_sp = sim.dm.asnumpy(sim.compute_sp_from_cv(fields_cv))
+    return compute_A_from_B_full_fv(fields_sp, weights, sim.ndim)
+
+
 def get_sd_density_array(sim, uniform):
     rho = sim.dm.W_cv[0:1]
     if uniform:
         x, y = sim.regular_faces()
-        if sim.p > 1:
-            # regular_mesh expects point values rather than cell averages.
-            rho = sim.regular_mesh(sim.compute_sp_from_cv(rho))
+        rho = uniform_sd_subcell_averages(sim, rho)
     else:
         ngh = sim.Nghc
         x = sim.faces["x"][ngh:-ngh]
         y = sim.faces["y"][ngh:-ngh]
-    rho = sim.transpose_to_fv(rho)[0]
-    return rho, x, y
+        rho = sim.transpose_to_fv(rho)
+    return rho[0], x, y
 
 
 def plot_sd_2d_density_map(ax, sim, uniform=True, **kwargs):
