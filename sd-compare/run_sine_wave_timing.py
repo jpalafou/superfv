@@ -1,4 +1,4 @@
-"""Time FV and SD with MOOD on a periodic 2D density wave."""
+"""Time FV and SD with and without MOOD on a periodic 2D density wave."""
 
 import csv
 import gc
@@ -38,7 +38,7 @@ def spd_density_wave(coords, case):
     return np.full_like(coords[0], {1: vx, 2: vy, 4: 1.0}.get(case, 0.0))
 
 
-def time_fv(n, p, nsteps):
+def time_fv(n, p, nsteps, limited):
     sim = HydroSolver(
         ic=partial(ics.sinus, vx=vx, vy=vy),
         gamma=gamma,
@@ -46,7 +46,7 @@ def time_fv(n, p, nsteps):
         ny=n,
         p=p,
         positivity_guard=False,
-        use_MOOD=True,
+        use_MOOD=limited,
         scale_by_cfl=True,
         rtol=rtol,
         atol=atol,
@@ -59,7 +59,7 @@ def time_fv(n, p, nsteps):
     return [step.timer for step in sim.step_history[2:]]
 
 
-def time_sd(n, p, nsteps):
+def time_sd(n, p, nsteps, limited):
     nelems = n // (p + 1)
     sim = SPD_Simulator(
         init_fct=spd_density_wave,
@@ -67,7 +67,7 @@ def time_sd(n, p, nsteps):
         N=(nelems, nelems),
         p=p,
         time_integrator="rk3",
-        scheme="SDFB",
+        scheme="SDFB" if limited else "SD",
         cfl_coeff={3: 0.7, 7: 0.4}[p],
         NAD_cfl=True,
         tolerance=rtol,
@@ -84,13 +84,14 @@ def time_sd(n, p, nsteps):
     return [sim.timer]
 
 
-def timing_report(timers, n, p, scheme, nsteps):
+def timing_report(timers, n, p, scheme, nsteps, limited):
     if sum(timer["take_step"].n_calls for timer in timers) != nsteps:
         raise ValueError("Unexpected number of timed steps.")
     fallback_calls = sum(timer["fallback_fluxes"].n_calls for timer in timers)
+    expected = 3 * nsteps if limited else 0
     assert (
-        fallback_calls == 3 * nsteps
-    ), f"{scheme}{p + 1}, N={n}: expected {3 * nsteps} fallback calls, got {fallback_calls}."
+        fallback_calls == expected
+    ), f"{scheme}{p + 1}, N={n}: expected {expected} fallback calls, got {fallback_calls}."
     elapsed = sum(timer["take_step"].cum_time for timer in timers)
     row = dict(
         NDOF=n,
@@ -116,13 +117,26 @@ def timing_report(timers, n, p, scheme, nsteps):
     return row
 
 
-def plot_timings(results, output_dir):
-    n = max(row["NDOF"] for rows in results.values() for row in rows)
-    rates, ax = plt.subplots(figsize=(8, 2.35))
-    ax.set(xlabel="NDOF", ylabel="DOF updates / s", yscale="log")
-    ax.set_xscale("log", base=2)
-    ax.grid(which="both")
+def plot_timings(unlimited, results, output_dir):
+    rates, axes = plt.subplots(1, 2, sharey=True, figsize=(9, 3), layout="constrained")
+    axes[0].set(ylabel="DOF updates / s", yscale="log")
+    for ax, data, title in zip(axes, (unlimited, results), ("Unlimited", "MOOD")):
+        ax.set(title=title, xlabel="NDOF")
+        ax.set_xscale("log", base=2)
+        ax.grid(which="both")
+        for scheme, p in results:
+            rows = data[scheme, p]
+            ax.plot(
+                [r["NDOF"] for r in rows],
+                [r["update_rate"] for r in rows],
+                marker="o",
+                label=f"{scheme}{p + 1}",
+            )
+    rates.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncols=4)
+    rates.savefig(output_dir / "fig_roofline.pdf")
+    plt.close(rates)
 
+    n = max(row["NDOF"] for rows in results.values() for row in rows)
     breakdown, panels = plt.subplots(2, 2, sharey=True, figsize=(11, 7))
     breakdown.suptitle(f"Subroutine timings at NDOF={n}")
     # Older CSVs include physical fluxes and interface transfers in overhead.
@@ -135,10 +149,6 @@ def plot_timings(results, output_dir):
     colors = [*plt.get_cmap("tab20").colors[: len(labels) - 1], "0.85"]
     for panel, ((scheme, p), rows) in zip(panels.flat, results.items(), strict=True):
         title = f"{scheme}{p + 1}"
-        ax.plot(
-            [r["NDOF"] for r in rows], [r["update_rate"] for r in rows], marker="o", label=title
-        )
-
         row = rows[-1]
         times = [row["RK_time_per_step"]]
         calls = [row["compute_dudt_ncalls_per_step"]]
@@ -156,9 +166,6 @@ def plot_timings(results, output_dir):
         panel.margins(y=0.13)
         panel.grid(axis="y")
 
-    ax.legend()
-    rates.savefig(output_dir / "fig_roofline.pdf", bbox_inches="tight")
-    plt.close(rates)
     for panel in panels[:, 0]:
         panel.set_ylabel("time / step (s)")
     breakdown.tight_layout()
@@ -166,7 +173,7 @@ def plot_timings(results, output_dir):
     plt.close(breakdown)
 
 
-def run_timings(csv_path):
+def run_timings(csv_path, limited):
     resolutions = (64, 128, 256, 512, 1024, 2048, 3072)
     degrees = (3, 7)
     nsteps = 10
@@ -179,7 +186,8 @@ def run_timings(csv_path):
             for p in degrees:
                 for scheme, run in (("FV", time_fv), ("SD", time_sd)):
                     gc.collect()
-                    row = timing_report(run(n, p, nsteps), n, p, scheme, nsteps)
+                    timers = run(n, p, nsteps, limited)
+                    row = timing_report(timers, n, p, scheme, nsteps, limited)
                     if writer is None:
                         writer = csv.DictWriter(f, fieldnames=list(row))
                         writer.writeheader()
@@ -188,14 +196,19 @@ def run_timings(csv_path):
     tmp.replace(csv_path)
 
 
-if __name__ == "__main__":
-    output_dir = Path("out/timing")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    csv_path = output_dir / "timing_results.csv"
+def load_timings(csv_path, *, limited):
     if not csv_path.exists():
-        run_timings(csv_path)
+        run_timings(csv_path, limited)
 
     results = {}
     for row in np.genfromtxt(csv_path, delimiter=",", names=True, dtype=None, encoding="utf-8"):
         results.setdefault((row["scheme"], row["p"]), []).append(row)
-    plot_timings(results, output_dir)
+    return results
+
+
+if __name__ == "__main__":
+    output_dir = Path("out/timing")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    unlimited = load_timings(output_dir / "timing_results_unlimited.csv", limited=False)
+    limited = load_timings(output_dir / "timing_results.csv", limited=True)
+    plot_timings(unlimited, limited, output_dir)
