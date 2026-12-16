@@ -146,6 +146,7 @@ def plot_timings(unlimited, results, output_dir):
         if f"{name}_time_per_step" in columns:
             groups.setdefault(label, []).append(name)
     labels = ["RK", *groups, "overhead"]
+    divider = labels.index("Riemann") + 0.5
     colors = [*plt.get_cmap("tab20").colors[: len(labels) - 1], "0.85"]
     for panel, ((scheme, p), rows) in zip(panels.flat, results.items(), strict=True):
         title = f"{scheme}{p + 1}"
@@ -158,6 +159,7 @@ def plot_timings(unlimited, results, output_dir):
             calls.append(sum(row[f"{k}_ncalls_per_step"] for k in names if k != "interfaces"))
         times.append(row["total_time_per_step"] - sum(times))
         bars = panel.bar(range(len(labels)), times, color=colors)
+        panel.axvline(divider, color="black", alpha=0.25, lw=0.8)
         call_labels = [f"{c:g}" if c else "" for c in calls]
         panel.bar_label(bars, labels=call_labels + [""], fontsize=7, padding=2)
         panel.set_title(title)
