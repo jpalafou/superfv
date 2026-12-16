@@ -88,9 +88,9 @@ def timing_report(timers, n, p, scheme, nsteps):
     if sum(timer["take_step"].n_calls for timer in timers) != nsteps:
         raise ValueError("Unexpected number of timed steps.")
     fallback_calls = sum(timer["fallback_fluxes"].n_calls for timer in timers)
-    assert fallback_calls == 3 * nsteps, (
-        f"{scheme}{p + 1}, N={n}: expected {3 * nsteps} fallback calls, got {fallback_calls}."
-    )
+    assert (
+        fallback_calls == 3 * nsteps
+    ), f"{scheme}{p + 1}, N={n}: expected {3 * nsteps} fallback calls, got {fallback_calls}."
     elapsed = sum(timer["take_step"].cum_time for timer in timers)
     row = dict(
         NDOF=n,
