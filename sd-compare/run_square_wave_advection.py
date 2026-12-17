@@ -31,13 +31,16 @@ run_sd_simulation = generate_sd_runner(
 )
 
 
-def plot_density(ax, fv, sd, centers):
+def plot_density(ax, fv, sd, centers, marker="o", suffix=""):
     j = len(centers) // 2
     irho = fv.params.variable_index_map("rho")
     rho_fv = fv.snapshot_history[-1].u[irho, :, j, 0]
     rho_sd, _, _ = get_sd_density_array(sd, uniform=True)
-    ax.plot(centers, cp_array_to_numpy_array(rho_fv), label="FV")
-    ax.plot(centers, rho_sd[j], "--", label="SD (projected)")
+    style = dict(marker=marker, linestyle="none", markersize=3, markerfacecolor="none")
+    ax.plot(
+        centers, cp_array_to_numpy_array(rho_fv), color="tab:blue", label=f"FV{suffix}", **style
+    )
+    ax.plot(centers, rho_sd[j], color="tab:orange", label=f"SD{suffix}", **style)
 
 
 if __name__ == "__main__":
@@ -48,7 +51,7 @@ if __name__ == "__main__":
     y_slice = centers[n // 2]
     degrees = (3, 7)
     tolerances = (1e-5, 1e-3, 1e-2)
-    titles = [f"{rtol=}" for rtol in tolerances] + ["Unlimited", "MUSCL + SSPRK3"]
+    titles = [f"{rtol=}" for rtol in tolerances] + ["Unlimited"]
     output_dir = Path("out/square_wave")
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -63,9 +66,8 @@ if __name__ == "__main__":
         ax.set_xlabel(r"$x$")
     density_axs[0, 0].set_xlim(0, 1)
 
-    fv_muscl = run_fv_simulation(
-        t, nx=n, ny=n, p=1, use_MUSCL=True, use_SED=False, MUSCL_limiter="pp2d"
-    )
+    for ax in density_axs.flat:
+        ax.stairs([1, 2, 1], [0, 0.25, 0.75, 1], baseline=None, color="black", label="Exact")
 
     for row, p in enumerate(degrees):
         nelems = n // (p + 1)
@@ -75,18 +77,29 @@ if __name__ == "__main__":
         )
 
         for i, rtol in enumerate(tolerances):
-            fv = fv_run(
-                use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol, MUSCL_limiter="pp2d"
+            fv_fb = partial(fv_run, use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol)
+            sd_fb = partial(sd_run, NAD_cfl=True, atol=1e-12, tolerance=rtol)
+            ax = density_axs[row, i]
+            plot_density(
+                ax,
+                fv_fb(MUSCL_limiter="pp2d"),
+                sd_fb(slope_limiter="pp2d"),
+                centers,
+                suffix=" + MUSCL",
             )
-            sd = sd_run(NAD_cfl=True, atol=1e-12, tolerance=rtol, slope_limiter="pp2d")
-            plot_density(density_axs[row, i], fv, sd, centers)
+            plot_density(
+                ax,
+                fv_fb(fallback_cascade="first_order"),
+                sd_fb(fallback="first-order"),
+                centers,
+                marker="x",
+                suffix=" + first-order",
+            )
 
-        plot_density(density_axs[row, -2], fv_run(use_MOOD=False), sd_run(scheme="SD"), centers)
-        sd_muscl = sd_run(godunov=True, slope_limiter="pp2d")
-        plot_density(density_axs[row, -1], fv_muscl, sd_muscl, centers)
+        plot_density(density_axs[row, -1], fv_run(use_MOOD=False), sd_run(scheme="SD"), centers)
 
     density_fig.legend(
-        *density_axs[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=2
+        *density_axs[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=5
     )
     density_fig.savefig(output_dir / "compare.pdf")
     plt.close(density_fig)
