@@ -43,6 +43,22 @@ def plot_density(ax, fv, sd, centers, marker="o", suffix=""):
     ax.plot(centers, rho_sd[j], color="tab:orange", label=f"SD{suffix}", **style)
 
 
+def make_figure(degrees, titles, y_slice):
+    layout = dict(sharex=True, sharey=True, layout="constrained")
+    fig, axs = plt.subplots(len(degrees), len(titles), **layout, figsize=(3 * len(titles), 5))
+    fig.suptitle(rf"Density at $y={y_slice}$")
+    for ax, title in zip(axs[0], titles):
+        ax.set_title(title)
+    for ax, p in zip(axs[:, 0], degrees):
+        ax.set_ylabel(rf"$p={p}$" + "\n" + r"$\rho$")
+    for ax in axs[-1]:
+        ax.set_xlabel(r"$x$")
+
+    for ax in axs.flat:
+        ax.stairs([1, 2, 1], [0, 0.25, 0.75, 1], baseline=None, color="black", label="Exact")
+    return fig, axs
+
+
 if __name__ == "__main__":
     t = 1.0
     n = 128
@@ -51,23 +67,14 @@ if __name__ == "__main__":
     y_slice = centers[n // 2]
     degrees = (3, 7)
     tolerances = (1e-5, 1e-3, 1e-2)
-    titles = [f"{rtol=}" for rtol in tolerances] + ["Unlimited"]
+    titles = [rf"$\mathrm{{rtol}}={rtol:g}$" for rtol in tolerances]
     output_dir = Path("out/square_wave")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    layout = dict(sharex=True, sharey=True, layout="constrained")
-    density_fig, density_axs = plt.subplots(len(degrees), len(titles), **layout, figsize=(12, 5))
-    density_fig.suptitle(rf"Density at $y={y_slice}$")
-    for ax, title in zip(density_axs[0], titles):
-        ax.set_title(title)
-    for ax, p in zip(density_axs[:, 0], degrees):
-        ax.set_ylabel(rf"$p={p}$" + "\n" + r"$\rho$")
-    for ax in density_axs[-1]:
-        ax.set_xlabel(r"$x$")
+    density_fig, density_axs = make_figure(degrees, titles + ["Unlimited"], y_slice)
+    zoom_fig, zoom_axs = make_figure(degrees, titles, y_slice)
     density_axs[0, 0].set_xlim(0, 1)
-
-    for ax in density_axs.flat:
-        ax.stairs([1, 2, 1], [0, 0.25, 0.75, 1], baseline=None, color="black", label="Exact")
+    zoom_axs[0, 0].set(xlim=(0.1, 0.9), ylim=(1.75, 2.1))
 
     for row, p in enumerate(degrees):
         nelems = n // (p + 1)
@@ -79,16 +86,12 @@ if __name__ == "__main__":
         for i, rtol in enumerate(tolerances):
             fv_fb = partial(fv_run, use_MOOD=True, scale_by_cfl=True, atol=1e-12, rtol=rtol)
             sd_fb = partial(sd_run, NAD_cfl=True, atol=1e-12, tolerance=rtol)
-            ax = density_axs[row, i]
+            fv = fv_fb(MUSCL_limiter="pp2d")
+            sd = sd_fb(slope_limiter="pp2d")
+            plot_density(density_axs[row, i], fv, sd, centers)
+            plot_density(zoom_axs[row, i], fv, sd, centers, suffix=" + MUSCL")
             plot_density(
-                ax,
-                fv_fb(MUSCL_limiter="pp2d"),
-                sd_fb(slope_limiter="pp2d"),
-                centers,
-                suffix=" + MUSCL",
-            )
-            plot_density(
-                ax,
+                zoom_axs[row, i],
                 fv_fb(fallback_cascade="first_order"),
                 sd_fb(fallback="first-order"),
                 centers,
@@ -98,8 +101,11 @@ if __name__ == "__main__":
 
         plot_density(density_axs[row, -1], fv_run(use_MOOD=False), sd_run(scheme="SD"), centers)
 
-    density_fig.legend(
-        *density_axs[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=5
-    )
-    density_fig.savefig(output_dir / "compare.pdf")
-    plt.close(density_fig)
+    for fig, axs, filename in (
+        (density_fig, density_axs, "compare.pdf"),
+        (zoom_fig, zoom_axs, "compare_zoom.pdf"),
+    ):
+        handles, labels = axs[0, 0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="outside lower center", ncols=len(labels))
+        fig.savefig(output_dir / filename)
+        plt.close(fig)
