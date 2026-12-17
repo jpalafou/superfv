@@ -31,21 +31,23 @@ run_sd_simulation = generate_sd_runner(
 )
 
 
-def plot_density(ax, fv, sd, centers, marker="o", suffix=""):
+def plot_density(ax, fv, sd, centers, marker="o", suffix="", linestyle="none"):
     j = len(centers) // 2
     irho = fv.params.variable_index_map("rho")
     rho_fv = fv.snapshot_history[-1].u[irho, :, j, 0]
     rho_sd, _, _ = get_sd_density_array(sd, uniform=True)
-    style = dict(marker=marker, linestyle="none", markersize=3, markerfacecolor="none")
+    style = dict(
+        marker=marker, linestyle=linestyle, linewidth=1, markersize=3, markerfacecolor="none"
+    )
     ax.plot(
         centers, cp_array_to_numpy_array(rho_fv), color="tab:blue", label=f"FV{suffix}", **style
     )
     ax.plot(centers, rho_sd[j], color="tab:orange", label=f"SD{suffix}", **style)
 
 
-def make_figure(degrees, titles, y_slice):
+def make_figure(degrees, titles, y_slice, figsize):
     layout = dict(sharex=True, sharey=True, layout="constrained")
-    fig, axs = plt.subplots(len(degrees), len(titles), **layout, figsize=(3 * len(titles), 5))
+    fig, axs = plt.subplots(len(degrees), len(titles), **layout, squeeze=False, figsize=figsize)
     fig.suptitle(rf"Density at $y={y_slice}$")
     for ax, title in zip(axs[0], titles):
         ax.set_title(title)
@@ -71,8 +73,10 @@ if __name__ == "__main__":
     output_dir = Path("out/square_wave")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    density_fig, density_axs = make_figure(degrees, titles + ["Unlimited"], y_slice)
-    zoom_fig, zoom_axs = make_figure(degrees, titles, y_slice)
+    density_fig, density_axs = make_figure(degrees, titles + ["Unlimited"], y_slice, (12, 5))
+    zoom_rtol = 1e-5
+    zoom_title = titles[tolerances.index(zoom_rtol)]
+    zoom_fig, zoom_axs = make_figure(degrees, [zoom_title], y_slice, (8, 5))
     density_axs[0, 0].set_xlim(0, 1)
     zoom_axs[0, 0].set(xlim=(0.1, 0.9), ylim=(1.75, 2.1))
 
@@ -89,15 +93,16 @@ if __name__ == "__main__":
             fv = fv_fb(MUSCL_limiter="pp2d")
             sd = sd_fb(slope_limiter="pp2d")
             plot_density(density_axs[row, i], fv, sd, centers)
-            plot_density(zoom_axs[row, i], fv, sd, centers, suffix=" + MUSCL")
-            plot_density(
-                zoom_axs[row, i],
-                fv_fb(fallback_cascade="first_order"),
-                sd_fb(fallback="first-order"),
-                centers,
-                marker="x",
-                suffix=" + first-order",
-            )
+            if rtol == zoom_rtol:
+                plot_density(zoom_axs[row, 0], fv, sd, centers, suffix=" + MUSCL", linestyle="-")
+                plot_density(
+                    zoom_axs[row, 0],
+                    fv_fb(fallback_cascade="first_order"),
+                    sd_fb(fallback="first-order"),
+                    centers,
+                    marker="x",
+                    suffix=" + first-order",
+                )
 
         plot_density(density_axs[row, -1], fv_run(use_MOOD=False), sd_run(scheme="SD"), centers)
 
