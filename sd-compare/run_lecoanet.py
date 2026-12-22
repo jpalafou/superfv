@@ -98,7 +98,7 @@ if __name__ == "__main__":
     plot_dye(axs[1, 0], fv_dye(muscl.snapshot_history[-1]), "MUSCL-Hancock")
     del muscl
     nelems = n // (p + 1)
-    for col, use_mood in enumerate((False, True), start=1):
+    for row, use_mood in enumerate((False, True)):
         label = "single-rev MOOD" if use_mood else "unlimited"
         fv = run_fv_simulation(
             target_times,
@@ -109,7 +109,7 @@ if __name__ == "__main__":
             rtol=rtol,
             **grid,
         )
-        plot_dye(axs[0, col], fv_dye(fv.snapshot_history[-1]), f"FV{p + 1} ({label})")
+        plot_dye(axs[row, 1], fv_dye(fv.snapshot_history[-1]), f"FV{p + 1} ({label})")
         del fv
 
         sd = run_sd_simulation(
@@ -125,7 +125,7 @@ if __name__ == "__main__":
             atol=atol,
             slope_limiter="pp2d",
         )
-        plot_dye(axs[1, col], sd_dye(sd), f"SD{p + 1} ({label})")
+        plot_dye(axs[row, 2], sd_dye(sd), f"SD{p + 1} ({label})")
         del sd
 
     output_dir = Path("out/lecoanet")
