@@ -82,10 +82,12 @@ def main():
             )
         handles.append(Line2D([], [], color=f"C{i}", marker=marker, label=name))
     ax.set_ylim(bottom=0)
-    handles.extend([
-        Line2D([], [], color="0.25", label="Unlimited"),
-        Line2D([], [], color="0.25", ls="--", mfc="white", label="MOOD"),
-    ])
+    handles.extend(
+        [
+            Line2D([], [], color="0.25", label="Unlimited"),
+            Line2D([], [], color="0.25", ls="--", mfc="white", label="MOOD"),
+        ]
+    )
     fig.legend(handles=handles, loc="outside lower center", ncols=6)
     fig.savefig(output_dir / "hockney_throughput.pdf")
     plt.close(fig)
