@@ -75,8 +75,8 @@ def run_sd_simulation(t, *, ndofy, p, P_background=1.0, **solver_config):
 
 
 def map_grid(degrees):
-    fig = plt.figure(figsize=(5.6, 9.6))
-    density, trouble = fig.subfigures(1, 2, wspace=0)
+    fig = plt.figure(figsize=(7, 9.6))
+    baseline, density, trouble = fig.subfigures(1, 3, width_ratios=(1, 2, 2), wspace=0)
     for pair, title in ((density, "Density"), (trouble, "Troubled cells")):
         pair.suptitle(title, y=0.945)
         pair.subplots_adjust(left=0.08, right=0.92, bottom=0.04, top=0.88, wspace=0.08, hspace=0.05)
@@ -88,7 +88,14 @@ def map_grid(degrees):
     for row, p in enumerate(degrees):
         density_axs[row, 0].set_ylabel(rf"$p={p}$")
         trouble_axs[row, 0].tick_params(labelleft=False)
-    return fig, density_axs, trouble_axs
+
+    top = density_axs[0, 0].get_position()
+    bottom = density_axs[-1, 0].get_position()
+    y = (bottom.y0 + top.y1 - top.height) / 2
+    muscl_ax = baseline.add_axes([0, y, 0.85, top.height])
+    muscl_ax.set_title("MUSCL–Hancock", fontsize=10)
+    muscl_ax.tick_params(labelleft=False)
+    return fig, muscl_ax, density_axs, trouble_axs
 
 
 if __name__ == "__main__":
@@ -105,10 +112,15 @@ if __name__ == "__main__":
     output_dir = Path("out/rti")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    map_fig, density_axs, trouble_axs = map_grid(degrees)
+    map_fig, muscl_ax, density_axs, trouble_axs = map_grid(degrees)
     trouble_config = dict(cmap="binary", vmin=0, vmax=1)
     density_norm = plt.Normalize()
     density_config = dict(cmap="viridis", norm=density_norm)
+    muscl_sim = run_muscl_hancock_simulation(
+        t=t, ny=N, P_background=P_background, MUSCL_limiter="pp2d"
+    )
+    plot_fv_2d_density_map(muscl_ax, muscl_sim, **density_config)
+
     history_fig, history_axs = plt.subplots(
         len(degrees),
         len(tolerances),
@@ -166,7 +178,7 @@ if __name__ == "__main__":
             plot_fv_2d_trouble_map(fv_ax, fv_sim, **trouble_config)
             plot_sd_2d_trouble_map(sd_ax, sd_sim, uniform=False, **trouble_config)
 
-    densities = [ax.collections[0].get_array() for ax in density_axs.flat]
+    densities = [ax.collections[0].get_array() for ax in (muscl_ax, *density_axs.flat)]
     density_norm.autoscale(
         [min(rho.min() for rho in densities), max(rho.max() for rho in densities)]
     )
