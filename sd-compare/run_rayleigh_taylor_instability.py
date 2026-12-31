@@ -98,6 +98,11 @@ def map_grid(degrees):
     return fig, muscl_ax, density_axs, trouble_axs
 
 
+def scale_density_maps(norm, axes):
+    densities = [ax.collections[0].get_array() for ax in axes]
+    norm.autoscale([min(rho.min() for rho in densities), max(rho.max() for rho in densities)])
+
+
 if __name__ == "__main__":
     t = 1.95
     N = 192 * 4
@@ -131,15 +136,26 @@ if __name__ == "__main__":
     )
     history_axs[0, 0].set_yscale("log")
 
+    mega_fig, mega_axs = plt.subplots(
+        len(degrees),
+        2 * len(tolerances),
+        sharex=True,
+        sharey=True,
+        figsize=(9, 11),
+        layout="constrained",
+    )
+    mega_norm = plt.Normalize()
+    mega_config = dict(cmap="viridis", norm=mega_norm)
     for i, rtol in enumerate(tolerances):
         history_axs[0, i].set_title(f"{rtol=}")
         history_axs[-1, i].set_xlabel(r"$t$")
+        for j, method in enumerate(("FV", "SD")):
+            mega_axs[0, 2 * i + j].set_title(f"{method}\n{rtol:.0e}")
 
-        for row, p in enumerate(degrees):
-            ax = history_axs[row, i]
-            if i == 0:
-                ax.set_ylabel(rf"$p={p}$" + "\nLimiting fraction")
-
+    for row, p in enumerate(degrees):
+        history_axs[row, 0].set_ylabel(rf"$p={p}$" + "\nLimiting fraction")
+        mega_axs[row, 0].set_ylabel(rf"$p={p}$")
+        for i, rtol in enumerate(tolerances):
             fv_sim = run_fv_simulation(
                 t=t,
                 ny=N,
@@ -162,9 +178,14 @@ if __name__ == "__main__":
                 slope_limiter="pp2d",
             )
 
+            ax = history_axs[row, i]
             plot_fv_fallback_history(ax, fv_sim, n_avg=100, label="FV")
             plot_sd_fallback_history(ax, sd_sim, n_avg=100, label="SD")
             ax.grid()
+
+            fv_ax, sd_ax = mega_axs[row, 2 * i : 2 * i + 2]
+            plot_fv_2d_density_map(fv_ax, fv_sim, **mega_config)
+            plot_sd_2d_density_map(sd_ax, sd_sim, uniform=uniform_sd, **mega_config)
 
             if rtol != map_rtol:
                 continue
@@ -178,10 +199,11 @@ if __name__ == "__main__":
             plot_fv_2d_trouble_map(fv_ax, fv_sim, **trouble_config)
             plot_sd_2d_trouble_map(sd_ax, sd_sim, uniform=False, **trouble_config)
 
-    densities = [ax.collections[0].get_array() for ax in (muscl_ax, *density_axs.flat)]
-    density_norm.autoscale(
-        [min(rho.min() for rho in densities), max(rho.max() for rho in densities)]
-    )
+    scale_density_maps(mega_norm, mega_axs.flat)
+    mega_fig.savefig(output_dir / "rti_mega.png", dpi=300, bbox_inches="tight")
+    plt.close(mega_fig)
+
+    scale_density_maps(density_norm, (muscl_ax, *density_axs.flat))
     map_fig.savefig(output_dir / f"compare{suffix}.png", dpi=600, bbox_inches="tight")
     plt.close(map_fig)
 
