@@ -50,6 +50,8 @@ if __name__ == "__main__":
     t = 1.0
     n = 96
     v0 = 5.0
+    rtol = 1e-1
+    cfl_nad = True
     mach_numbers = (0.1, 0.01, 0.001)
     centers = (np.arange(n) + 0.5) / n
     y_slice = centers[n // 2]
@@ -68,7 +70,7 @@ if __name__ == "__main__":
         )
         run_muscl_hancock_simulation = generate_muscl_runner(output_path, **superfv_config)
         run_fv_simulation = generate_fv_runner(
-            output_path, positivity_guard=False, **superfv_config
+            output_path, use_MOOD=True, positivity_guard=False, **superfv_config
         )
         run_sd_simulation = generate_sd_runner(
             output_path, init_fct=sd_vortex, gamma=gamma, use_cupy=True
@@ -84,14 +86,27 @@ if __name__ == "__main__":
             ax, fv_mach_data(muscl), **slice_config, color="gray", label="MUSCL-Hancock"
         )
         for p in (3, 7):
-            fv = run_fv_simulation(t, nx=n, ny=n, p=p, use_MOOD=False)
+            fv = run_fv_simulation(
+                t,
+                nx=n,
+                ny=n,
+                p=p,
+                scale_by_cfl=cfl_nad,
+                atol=1e-12,
+                rtol=rtol,
+                MUSCL_limiter="pp2d",
+            )
             nelems = n // (p + 1)
             sd = run_sd_simulation(
                 t,
                 N=(nelems, nelems),
                 p=p,
-                scheme="SD",
+                scheme="SDFB",
                 cfl_coeff={3: 0.7, 7: 0.4}[p],
+                NAD_cfl=cfl_nad,
+                tolerance=rtol,
+                atol=1e-12,
+                slope_limiter="pp2d",
             )
             plot_mach_slice(ax, fv_mach_data(fv), **slice_config, label=f"FV{p + 1}")
             plot_mach_slice(ax, sd_mach_data(sd), **slice_config, label=f"SD{p + 1}")
