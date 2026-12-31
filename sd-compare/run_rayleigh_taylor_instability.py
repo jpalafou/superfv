@@ -75,26 +75,21 @@ def run_sd_simulation(t, *, ndofy, p, P_background=1.0, **solver_config):
 
 
 def map_grid(degrees):
-    fig = plt.figure(figsize=(7, 9.6))
-    baseline, density, trouble = fig.subfigures(1, 3, width_ratios=(1, 2, 2), wspace=0)
-    for pair, title in ((density, "Density"), (trouble, "Troubled cells")):
-        pair.suptitle(title, y=0.945)
-        pair.subplots_adjust(left=0.08, right=0.92, bottom=0.04, top=0.88, wspace=0.08, hspace=0.05)
-    density_axs = density.subplots(len(degrees), 2, sharex=True, sharey=True)
-    trouble_axs = trouble.subplots(len(degrees), 2, sharex=True, sharey=True)
-    for axs in (density_axs, trouble_axs):
-        axs[0, 0].set_title("FV")
-        axs[0, 1].set_title("SD")
-    for row, p in enumerate(degrees):
-        density_axs[row, 0].set_ylabel(rf"$p={p}$")
-        trouble_axs[row, 0].tick_params(labelleft=False)
+    fig, axs = plt.subplots(
+        len(degrees), 5, figsize=(7, 9.6), sharex=True, sharey=True, layout="compressed"
+    )
+    muscl_ax = axs[0, 0]
+    muscl_ax.set_title("FV2")
+    muscl_ax.tick_params(labelbottom=True)
+    for ax in axs[1:, 0]:
+        ax.remove()
 
-    top = density_axs[0, 0].get_position()
-    bottom = density_axs[-1, 0].get_position()
-    y = (bottom.y0 + top.y1 - top.height) / 2
-    muscl_ax = baseline.add_axes([0, y, 0.85, top.height])
-    muscl_ax.set_title("MUSCL–Hancock", fontsize=10)
-    muscl_ax.tick_params(labelleft=False)
+    density_axs, trouble_axs = axs[:, 1:3], axs[:, 3:5]
+    density_axs[1, 0].tick_params(labelleft=True)
+    for row, p in enumerate(degrees):
+        for fv_ax, sd_ax in (density_axs[row], trouble_axs[row]):
+            fv_ax.set_title(f"FV{p + 1}")
+            sd_ax.set_title(f"SD{p + 1}")
     return fig, muscl_ax, density_axs, trouble_axs
 
 
