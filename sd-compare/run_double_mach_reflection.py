@@ -99,7 +99,6 @@ if __name__ == "__main__":
     t = 0.2
     N = 3200
     degrees = (3, 7)
-    map_p = 7
     tolerances = (1e-5, 1e-3, 1e-2)
     cfl_nad = True
     uniform_sd = True
@@ -108,17 +107,11 @@ if __name__ == "__main__":
     output_dir = Path("out/dmr")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    density_fig = plt.figure(figsize=(9, 10.5), layout="constrained")
-    grid = density_fig.add_gridspec(2, 1, height_ratios=(4, 3 * len(tolerances)))
+    density_fig = plt.figure(figsize=(10, 8.5), layout="constrained")
+    grid = density_fig.add_gridspec(2, 1, height_ratios=(8, 3 * len(tolerances)))
     overview = density_fig.add_subplot(grid[0])
-    density_axs = grid[1].subgridspec(len(tolerances), 2).subplots(sharex=True, sharey=True)
-    trouble_fig, trouble_axs = plt.subplots(
-        nrows=len(tolerances),
-        ncols=2,
-        sharex=True,
-        sharey=True,
-        figsize=(9, 5),
-        layout="compressed",
+    density_axs = (
+        grid[1].subgridspec(len(tolerances), 2 * len(degrees)).subplots(sharex=True, sharey=True)
     )
     density_norm = plt.Normalize()
     density_config = dict(cmap="viridis", norm=density_norm)
@@ -132,14 +125,10 @@ if __name__ == "__main__":
         plt.Rectangle((2, 0), 1, 0.5, fill=False, edgecolor="white", linestyle="--", zorder=3)
     )
     density_axs[0, 0].set(xlim=(2, 3), ylim=(0, 0.5))
-    trouble_axs[0, 0].set_xlim(0, 3)
-    for axs, order in ((density_axs, map_p + 1), (trouble_axs, "")):
-        axs[0, 0].set_title(f"FV{order}")
-        axs[0, 1].set_title(f"SD{order}")
-        for ax, rtol in zip(axs[:, 0], tolerances):
-            ax.set_ylabel(f"{rtol=}")
-        for ax in axs[-1]:
-            ax.set_xlabel(r"$x$")
+    for ax, rtol in zip(density_axs[:, 0], tolerances):
+        ax.set_ylabel(f"{rtol=}")
+    for ax in density_axs[-1]:
+        ax.set_xlabel(r"$x$")
 
     history_fig, history_axs = plt.subplots(
         len(degrees),
@@ -153,7 +142,22 @@ if __name__ == "__main__":
     for i, rtol in enumerate(tolerances):
         history_axs[0, i].set_title(f"{rtol=}")
         history_axs[-1, i].set_xlabel(r"$t$")
-        for row, p in enumerate(degrees):
+
+    for row, p in enumerate(degrees):
+        history_axs[row, 0].set_ylabel(rf"$p={p}$" + "\nLimiting fraction")
+        density_pair = density_axs[:, 2 * row : 2 * row + 2]
+        trouble_fig, trouble_axs = plt.subplots(
+            len(tolerances), 2, sharex=True, sharey=True, figsize=(9, 5), layout="compressed"
+        )
+        trouble_axs[0, 0].set_xlim(0, 3)
+        for axs in (density_pair, trouble_axs):
+            axs[0, 0].set_title(f"FV{p + 1}")
+            axs[0, 1].set_title(f"SD{p + 1}")
+        for ax in trouble_axs[-1]:
+            ax.set_xlabel(r"$x$")
+
+        for i, rtol in enumerate(tolerances):
+            trouble_axs[i, 0].set_ylabel(f"{rtol=}")
             fv_sim = run_fv_simulation(
                 t=t,
                 nx=N,
@@ -175,20 +179,19 @@ if __name__ == "__main__":
             )
 
             ax = history_axs[row, i]
-            if i == 0:
-                ax.set_ylabel(rf"$p={p}$" + "\nLimiting fraction")
             plot_fv_fallback_history(ax, fv_sim, n_avg=100, label="FV")
             plot_sd_fallback_history(ax, sd_sim, n_avg=100, label="SD")
             ax.grid()
 
-            if p != map_p:
-                continue
-            plot_fv_2d_density_map(density_axs[i, 0], fv_sim, **density_config)
-            plot_sd_2d_density_map(density_axs[i, 1], sd_sim, uniform=uniform_sd, **density_config)
+            plot_fv_2d_density_map(density_pair[i, 0], fv_sim, **density_config)
+            plot_sd_2d_density_map(density_pair[i, 1], sd_sim, uniform=uniform_sd, **density_config)
 
             # Plot trouble last because SD trouble detection mutates the simulation.
             plot_fv_2d_trouble_map(trouble_axs[i, 0], fv_sim, **trouble_config)
             plot_sd_2d_trouble_map(trouble_axs[i, 1], sd_sim, **trouble_config)
+
+        trouble_fig.savefig(output_dir / f"fig_dmr_trouble_p={p}{suffix}.png", dpi=600)
+        plt.close(trouble_fig)
 
     density_norm.autoscale(
         [
@@ -197,9 +200,8 @@ if __name__ == "__main__":
             for value in (ax.collections[0].get_array().min(), ax.collections[0].get_array().max())
         ]
     )
-    for fig, name in ((density_fig, "compare"), (trouble_fig, "trouble")):
-        fig.savefig(output_dir / f"{name}{suffix}.png", dpi=600)
-        plt.close(fig)
+    density_fig.savefig(output_dir / f"fig_dmr{suffix}.png", dpi=600)
+    plt.close(density_fig)
 
     history_axs[0, 0].legend()
     history_fig.savefig(output_dir / f"fallback_compare{suffix}.pdf")
