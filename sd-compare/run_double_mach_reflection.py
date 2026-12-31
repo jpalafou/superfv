@@ -6,6 +6,7 @@ import numpy as np
 import spd.initial_conditions as spd_ics
 from common import (
     generate_fv_runner,
+    generate_muscl_runner,
     generate_sd_runner,
     plot_fv_2d_density_map,
     plot_fv_2d_trouble_map,
@@ -54,8 +55,7 @@ def patch_bc(u, context):
     apply_reflective_bc(u[crop(1, (i, None), ndim=4)], context)
 
 
-generic_run_fv_simulation = generate_fv_runner(
-    base_output_path,
+fv_config = dict(
     ic=superfv_ics.double_mach_reflection,
     gamma=gamma,
     xlims=(0, 4),
@@ -65,9 +65,11 @@ generic_run_fv_simulation = generate_fv_runner(
     bcx_callable_lower=dirichlet_x0,
     bcy_callable_lower=patch_bc,
     bcy_callable_upper=dirichlet_y1,
-    use_MOOD=True,
-    positivity_guard=False,
     cupy=True,
+)
+run_muscl = generate_muscl_runner(base_output_path, **fv_config)
+generic_run_fv_simulation = generate_fv_runner(
+    base_output_path, use_MOOD=True, positivity_guard=False, **fv_config
 )
 
 
@@ -106,7 +108,11 @@ if __name__ == "__main__":
     output_dir = Path("out/dmr")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    map_layout = dict(
+    density_fig = plt.figure(figsize=(9, 10.5), layout="constrained")
+    grid = density_fig.add_gridspec(2, 1, height_ratios=(4, 3 * len(tolerances)))
+    overview = density_fig.add_subplot(grid[0])
+    density_axs = grid[1].subgridspec(len(tolerances), 2).subplots(sharex=True, sharey=True)
+    trouble_fig, trouble_axs = plt.subplots(
         nrows=len(tolerances),
         ncols=2,
         sharex=True,
@@ -114,15 +120,22 @@ if __name__ == "__main__":
         figsize=(9, 5),
         layout="compressed",
     )
-    density_fig, density_axs = plt.subplots(**map_layout)
-    trouble_fig, trouble_axs = plt.subplots(**map_layout)
     density_norm = plt.Normalize()
     density_config = dict(cmap="viridis", norm=density_norm)
     trouble_config = dict(cmap="binary", vmin=0, vmax=1)
-    for axs in (density_axs, trouble_axs):
-        axs[0, 0].set_xlim(0, 3)
-        axs[0, 0].set_title("FV")
-        axs[0, 1].set_title("SD")
+
+    muscl = run_muscl(t, nx=N, ny=N // 4, MUSCL_limiter="pp2d")
+    plot_fv_2d_density_map(overview, muscl, **density_config)
+    del muscl
+    overview.set(title="FV2", xlim=(0, 3), ylim=(0, 1))
+    overview.add_patch(
+        plt.Rectangle((2, 0), 1, 0.5, fill=False, edgecolor="white", linestyle="--", zorder=3)
+    )
+    density_axs[0, 0].set(xlim=(2, 3), ylim=(0, 0.5))
+    trouble_axs[0, 0].set_xlim(0, 3)
+    for axs, order in ((density_axs, map_p + 1), (trouble_axs, "")):
+        axs[0, 0].set_title(f"FV{order}")
+        axs[0, 1].set_title(f"SD{order}")
         for ax, rtol in zip(axs[:, 0], tolerances):
             ax.set_ylabel(f"{rtol=}")
         for ax in axs[-1]:
@@ -180,7 +193,7 @@ if __name__ == "__main__":
     density_norm.autoscale(
         [
             value
-            for ax in density_axs.flatten()
+            for ax in density_fig.axes
             for value in (ax.collections[0].get_array().min(), ax.collections[0].get_array().max())
         ]
     )
